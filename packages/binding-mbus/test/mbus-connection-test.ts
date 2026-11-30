@@ -32,6 +32,8 @@ describe("mbus connection test", () => {
     });
 
     it("should throw for timeout", function () {
+        // node-mbus 2.2.6 still crashes the process on Windows (0xC0000409) when the
+        // connection fails, see https://github.com/Apollon77/node-mbus/issues/124
         if (process.platform === "win32") {
             this.skip();
         }
