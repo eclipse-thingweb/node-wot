@@ -24,12 +24,12 @@ servient
     .start()
     .then(async (WoT) => {
         try {
-            const td = await WoT.requestThingDescription("coap://plugfest.thingweb.io:5683/testthing");
+            const td = await WoT.requestThingDescription("coap://plugfest.thingweb.io:5683/coap-calculator-simple");
             const thing = await WoT.consume(td);
 
             // read property
-            const read1 = await thing.readProperty("string");
-            console.log("string value is: ", await read1.value());
+            const read1 = await thing.readProperty("result");
+            console.log("result value is: ", await read1.value());
         } catch (err) {
             console.error("Script error:", err);
         }

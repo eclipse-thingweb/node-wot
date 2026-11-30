@@ -235,9 +235,9 @@ var helpers = new WoT.Core.Helpers(servient);
 
 // Tab configuration
 const TD_URLS = {
-    testthing: "http://plugfest.thingweb.io/http-data-schema-thing",
-    smartcoffee: "http://plugfest.thingweb.io/http-advanced-coffee-machine",
-    counter: "http://plugfest.thingweb.io/counter",
+    testthing: "https://plugfest.thingweb.io/http-data-schema-thing",
+    smartcoffee: "https://plugfest.thingweb.io/http-advanced-coffee-machine",
+    counter: "https://plugfest.thingweb.io/counter",
 };
 
 document.addEventListener("DOMContentLoaded", function () {

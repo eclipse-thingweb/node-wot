@@ -20,24 +20,25 @@ In the following examples, how to use the HTTP binding of node-wot is shown.
 ### Client Example
 
 The client example tries to connect to a TestThing via HTTP and reads the `string` property.
-The Thing Description is located under the following uri <http://plugfest.thingweb.io:8083/testthing>.
+The Thing Description is located under the following uri <https://plugfest.thingweb.io/http-data-schema-thing>.
 
 `node example-client.js`
 
 ```js
 // example-client.js
 const { Servient } = require("@node-wot/core");
-const { HttpClientFactory } = require("@node-wot/binding-http");
+const { HttpClientFactory, HttpsClientFactory } = require("@node-wot/binding-http");
 
-// create Servient and add HTTP binding
+// create Servient and add HTTP and HTTPS bindings
 const servient = new Servient();
 servient.addClientFactory(new HttpClientFactory(null));
+servient.addClientFactory(new HttpsClientFactory(null));
 
 servient
     .start()
     .then(async (WoT) => {
         try {
-            const td = await WoT.requestThingDescription("http://plugfest.thingweb.io:8083/testthing");
+            const td = await WoT.requestThingDescription("https://plugfest.thingweb.io/http-data-schema-thing");
             const thing = await WoT.consume(td);
 
             // read property

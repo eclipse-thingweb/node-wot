@@ -293,7 +293,7 @@ docker run -it --init -v "$(pwd)"/examples:/srv/examples --rm --net=host node-wo
 ### Using a browser
 
 An example of how to use node-wot as a browser-side library can be found under `examples/browser/index.html`.
-To run it, open [`examples/browser/index.html`](http://plugfest.thingweb.io/webui/) in a modern browser, and consume the test Thing available under `http://plugfest.thingweb.io:8083/testthing` to interact with it.
+To run it, open [`examples/browser/index.html`](http://plugfest.thingweb.io/webui/) in a modern browser, and consume the test Thing available under `https://plugfest.thingweb.io/http-data-schema-thing` to interact with it.
 
 The JavaScript code that uses node-wot as a library to power this application can be found under: `examples/browser/index.js`
 
@@ -303,12 +303,12 @@ We offer online simulated Things that are available to be used by anyone.
 
 Their TDs are available at the following links:
 
--   Counter: HTTP at <http://plugfest.thingweb.io/counter>
--   Smart Coffee Machine: HTTP at <http://plugfest.thingweb.io/http-advanced-coffee-machine>
--   TestThing: HTTP at <http://plugfest.thingweb.io/http-data-schema-thing>
--   Presence sensor: MQTT at <https://zion.vaimee.com/things/urn:uuid:0a028f8e-8a91-4aaf-a346-9a48d440fd7c>
--   Smart Clock: CoAP at <https://zion.vaimee.com/things/urn:uuid:913cf8cb-3687-4d98-8d2f-f6f27cfc7162>
--   Simple Coffee Machine: HTTP at <https://zion.vaimee.com/things/urn:uuid:7ba2bca0-a7f6-47b3-bdce-498caa33bbaf>
+-   Counter: HTTP at <https://plugfest.thingweb.io/counter>
+-   Smart Coffee Machine: HTTP at <https://plugfest.thingweb.io/http-advanced-coffee-machine>
+-   TestThing: HTTP at <https://plugfest.thingweb.io/http-data-schema-thing>
+-   Presence sensor: MQTT at <mqtt://plugfest.thingweb.io/smart-home-presence-sensor>
+-   Smart Clock: CoAP at <coap://plugfest.thingweb.io:5685/smart-home-smart-clock>
+-   Simple Coffee Machine: HTTP at <https://plugfest.thingweb.io/smart-home-simple-coffee-machine>
 
 All of them require no security mechanism to be communicated with.
 Below are small explanations of what they can be used for:

@@ -13,7 +13,7 @@
  **/
 
 // A URL to the smart coffee machine Thing Description
-const TD_URL = "http://plugfest.thingweb.io:8083/smart-coffee-machine";
+const TD_URL = "https://plugfest.thingweb.io/http-advanced-coffee-machine";
 // How often to update the property values (in ms)
 const UPDATE_PERIOD = 2000;
 
