@@ -14,10 +14,10 @@
  ********************************************************************************/
 
 import { ProtocolClientFactory, ProtocolClient, ContentSerdes, createLoggers } from "@node-wot/core";
-import { OpcuaJSONCodec, OpcuaBinaryCodec } from "./codec";
+import { OpcuaUABinaryCodec } from "./codec";
 import { OPCUAProtocolClient } from "./opcua-protocol-client";
 
-const { debug } = createLoggers("binding-opcua", "factory");
+const { debug, error } = createLoggers("binding-opcua", "factory");
 
 export class OPCUAClientFactory implements ProtocolClientFactory {
     readonly scheme: string = "opc.tcp";
@@ -27,8 +27,7 @@ export class OPCUAClientFactory implements ProtocolClientFactory {
     public contentSerdes: ContentSerdes = ContentSerdes.get();
 
     constructor() {
-        this.contentSerdes.addCodec(new OpcuaJSONCodec());
-        this.contentSerdes.addCodec(new OpcuaBinaryCodec());
+        this.contentSerdes.addCodec(new OpcuaUABinaryCodec());
     }
 
     getClient(): ProtocolClient {
@@ -54,7 +53,9 @@ export class OPCUAClientFactory implements ProtocolClientFactory {
             for (const client of clients) {
                 await client.stop();
             }
-        })();
+        })().catch((err) => {
+            error("Error destroying clients", err);
+        });
         return true;
     }
 }

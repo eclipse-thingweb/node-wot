@@ -1,6 +1,6 @@
 {
     "name": "@node-wot/cli",
-    "version": "0.8.11",
+    "version": "1.0.0-SNAPSHOT.0",
     "description": "servient command line interface",
     "author": "Eclipse Thingweb <thingweb-dev@eclipse.org> (https://thingweb.io/)",
     "license": "EPL-2.0 OR W3C-20150513",
@@ -14,38 +14,43 @@
     "main": "bin/index.js",
     "types": "dist/cli.d.ts",
     "bin": {
-        "wot-servient": "bin/index.js"
+        "node-wot": "bin/index.js"
     },
     "optionalDependencies": {
         "ts-node": "10.9.1"
     },
     "dependencies": {
-        "@node-wot/binding-coap": "0.8.11",
-        "@node-wot/binding-file": "0.8.11",
-        "@node-wot/binding-http": "0.8.11",
-        "@node-wot/binding-mqtt": "0.8.11",
-        "@node-wot/binding-websockets": "0.8.11",
-        "@node-wot/core": "0.8.11",
-        "@node-wot/td-tools": "0.8.11",
-        "@types/lodash": "^4.14.199",
+        "@node-wot/binding-coap": "1.0.0-SNAPSHOT.0",
+        "@node-wot/binding-file": "1.0.0-SNAPSHOT.0",
+        "@node-wot/binding-http": "1.0.0-SNAPSHOT.0",
+        "@node-wot/binding-mqtt": "1.0.0-SNAPSHOT.0",
+        "@node-wot/core": "1.0.0-SNAPSHOT.0",
+        "@thingweb/thing-model": "^1.0.5",
         "ajv": "^8.11.0",
         "commander": "^9.1.0",
-        "dotenv": "^8.6.0",
-        "lodash": "^4.17.21",
-        "vm2": "3.9.18"
+        "debug": "^4.4.0",
+        "dotenv": "^16.4.7",
+        "lodash": "^4.18.1"
     },
     "scripts": {
-        "build": "tsc -b",
+        "build:transform": "node import-json-to-ts.js",
+        "build": "npm run build:transform && tsc -b",
         "start": "ts-node src/cli.ts",
         "debug": "node -r ts-node/register --inspect-brk=9229 src/cli.ts",
         "lint": "eslint .",
         "lint:fix": "eslint . --fix",
         "format": "prettier --write \"src/**/*.ts\" \"**/*.json\"",
-        "test": "mocha --require ts-node/register --extension ts"
+        "test": "mocha --recursive --require ts-node/register --extension ts"
     },
     "bugs": {
         "url": "https://github.com/eclipse-thingweb/node-wot/issues"
     },
     "homepage": "https://github.com/eclipse-thingweb/node-wot/tree/master/packages/cli#readme",
-    "keywords": []
+    "keywords": [],
+    "devDependencies": {
+        "@types/lodash": "^4.14.199",
+        "@types/tmp": "^0.2.6",
+        "json-schema-to-ts": "^3.1.1",
+        "tmp": "^0.2.7"
+    }
 }

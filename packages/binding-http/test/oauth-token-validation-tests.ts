@@ -44,13 +44,6 @@ describe("OAuth2.0 Validator tests", () => {
         private validator!: Validator;
         static server: http.Server;
         static before() {
-            // eslint-disable-next-line @typescript-eslint/no-empty-function
-            console.debug = () => {};
-            // eslint-disable-next-line @typescript-eslint/no-empty-function
-            console.warn = () => {};
-            // eslint-disable-next-line @typescript-eslint/no-empty-function
-            console.info = () => {};
-
             const tokens = ["active", "noScopes", "notActive"];
 
             const introspectEndpoint: express.Express = express();
@@ -189,7 +182,7 @@ describe("OAuth2.0 Validator tests", () => {
             valid.should.eql(true);
         }
 
-        @test async "should validate cliedId"() {
+        @test async "should validate clientId"() {
             const req = {
                 headers: {},
                 url: "http://test?access_token=active",
@@ -199,7 +192,7 @@ describe("OAuth2.0 Validator tests", () => {
             valid.should.eql(true);
         }
 
-        @test async "should validate cliedId using regex"() {
+        @test async "should validate clientId using regex"() {
             const req = {
                 headers: {},
                 url: "http://test?access_token=active",
@@ -209,7 +202,7 @@ describe("OAuth2.0 Validator tests", () => {
             valid.should.eql(true);
         }
 
-        @test async "should reject invalid cliedId"() {
+        @test async "should reject invalid clientId"() {
             const req = {
                 headers: {},
                 url: "http://test?access_token=active",
@@ -272,7 +265,7 @@ describe("OAuth2.0 Validator tests", () => {
             try {
                 await this.validator.validate(req as http.IncomingMessage, [], /.*/g);
                 assert(false, "method did not throw");
-            } catch (error) {
+            } catch {
                 assert(true);
             }
         }
@@ -294,7 +287,7 @@ describe("OAuth2.0 Validator tests", () => {
             try {
                 await this.validator.validate(req as http.IncomingMessage, [], /.*/g);
                 assert(false, "method did not throw");
-            } catch (error) {
+            } catch {
                 assert(true);
             }
         }
@@ -316,7 +309,7 @@ describe("OAuth2.0 Validator tests", () => {
             try {
                 await this.validator.validate(req as http.IncomingMessage, [], /.*/g);
                 assert(false, "method did not throw");
-            } catch (error) {
+            } catch {
                 assert(true);
             }
         }
@@ -338,7 +331,7 @@ describe("OAuth2.0 Validator tests", () => {
             try {
                 await this.validator.validate(req as http.IncomingMessage, [], /.*/g);
                 assert(false, "method did not throw");
-            } catch (error) {
+            } catch {
                 assert(true);
             }
         }

@@ -33,8 +33,10 @@ import {
     VariantArrayType,
     CallbackT,
     CallMethodResultOptions,
+    WellKnownRoles,
+    SecurityPolicy,
 } from "node-opcua";
-import { KeyValuePair } from "node-opcua-types";
+import { KeyValuePair, MessageSecurityMode, PermissionType } from "node-opcua-types";
 import { createLoggers } from "@node-wot/core";
 
 const { info } = createLoggers("binding-opcua", "basic-opcua-server");
@@ -48,10 +50,23 @@ interface UAVariable2 extends UAVariable {
     ): DataValue;
 }
 
-export async function startServer(): Promise<OPCUAServer> {
+/** @param extraNodesets loaded after the standard and DI nodesets, for example nodesets.autoId */
+export async function startServer(extraNodesets: string[] = []): Promise<OPCUAServer> {
     const server = new OPCUAServer({
         port: 7890,
-        nodeset_filename: [nodesets.standard, nodesets.di],
+        nodeset_filename: [nodesets.standard, nodesets.di, ...extraNodesets],
+
+        userManager: {
+            isValidUser(userName: string, password: string): boolean {
+                if (userName === "joe" && password === "password_for_joe") {
+                    return true;
+                }
+                if (userName === "admin" && password === "password_for_admin") {
+                    return true;
+                }
+                return false;
+            },
+        },
     });
 
     await server.initialize();
@@ -65,6 +80,19 @@ export async function startServer(): Promise<OPCUAServer> {
     if (!nsDI) {
         throw new Error("cannot find DI namespace");
     }
+
+    const namespaceSpecial = addressSpace.registerNamespace("http://example.org/SpecialNamespace/");
+    const uaSpecialObject = namespaceSpecial.addObject({
+        browseName: "SpecialObject",
+        organizedBy: addressSpace.rootFolder.objects,
+    });
+    const uaSpecialVariable = namespaceSpecial.addVariable({
+        browseName: "SpecialVariable",
+        nodeId: "s=SpecialVariable",
+        dataType: "Double",
+        componentOf: uaSpecialObject,
+    });
+    uaSpecialVariable.setValueFromSource({ dataType: DataType.Double, value: 42.0 });
 
     const deviceType = addressSpace.findObjectType("DeviceType", nsDI);
     if (!deviceType) {
@@ -195,16 +223,85 @@ export async function startServer(): Promise<OPCUAServer> {
         }
     );
 
+    const onlyForAuthenticated = namespace.addVariable({
+        browseName: "OnlyForAuthenticated",
+        nodeId: "s=OnlyForAuthenticated",
+        description: "returns the secret value only if user is authenticated (not anonymous)",
+        componentOf: addressSpace.rootFolder.objects.server,
+        dataType: "String",
+        rolePermissions: [
+            {
+                roleId: WellKnownRoles.AuthenticatedUser,
+                permissions: PermissionType.Read | PermissionType.Browse,
+            },
+            {
+                roleId: WellKnownRoles.Anonymous,
+                permissions: PermissionType.Read | PermissionType.Browse,
+            },
+        ],
+    });
+    onlyForAuthenticated.setValueFromSource({ dataType: "String", value: "Secret" });
+
+    const whoAmIMethod = namespace.addMethod(addressSpace.rootFolder.objects.server, {
+        browseName: "WhoAmI",
+        nodeId: "s=WhoAmI",
+        inputArguments: [],
+        outputArguments: [
+            {
+                name: "UserName",
+                description: { text: "The name of the user that called the method" },
+                dataType: DataType.String,
+            },
+            {
+                name: "UserIdentityTokenType",
+                description: { text: "The token type of the user that called the method" },
+                dataType: DataType.String,
+            },
+            {
+                name: "ChannelSecurityMode",
+                description: { text: "The security mode used on the channel that called the method" },
+                dataType: DataType.String,
+            },
+            {
+                name: "ChannelSecurityPolicyUri",
+                description: { text: "The security policy used on the channel that called the method" },
+                dataType: DataType.String,
+            },
+        ],
+    });
+    whoAmIMethod.bindMethod(
+        (inputArguments: Variant[], context: ISessionContext, callback: CallbackT<CallMethodResultOptions>) => {
+            const userIdentityToken = context.session?.userIdentityToken?.constructor.name ?? "Anonymous";
+            const userName =
+                context.session?.userIdentityToken &&
+                (context.session.userIdentityToken as { userName?: string }).userName;
+            const securityMode =
+                MessageSecurityMode[context.session?.channel?.securityMode ?? MessageSecurityMode.None];
+            const securityPolicy = context.session?.channel?.securityPolicy ?? SecurityPolicy.None;
+            const callMethodResult = {
+                statusCode: StatusCodes.Good,
+                outputArguments: [
+                    { dataType: DataType.String, value: userName },
+                    { dataType: DataType.String, value: userIdentityToken },
+                    { dataType: DataType.String, value: securityMode },
+                    { dataType: DataType.String, value: securityPolicy },
+                ],
+            };
+            callback(null, callMethodResult);
+        }
+    );
     await server.start();
     info(`Server started: ${server.getEndpointUrl()}`);
     return server;
 }
 
 if (require.main === module) {
-    (async () => {
+    const main = async () => {
         const server = await startServer();
-        process.once("SIGINT", () => {
-            server.shutdown();
-        });
-    })();
+        await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+        await server.shutdown();
+    };
+    main().catch((err) => {
+        info("Error = ", err);
+    });
 }

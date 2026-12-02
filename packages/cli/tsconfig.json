@@ -3,12 +3,11 @@
     "compilerOptions": {
         "outDir": "dist",
         "rootDir": "src",
-        "resolveJsonModule": true,
         "esModuleInterop": true
     },
+    "exclude": ["eslint.config.mjs"],
     "include": ["src/**/*", "src/*.json"],
     "references": [
-        { "path": "../td-tools" },
         { "path": "../core" },
         { "path": "../binding-http" },
         { "path": "../binding-file" },

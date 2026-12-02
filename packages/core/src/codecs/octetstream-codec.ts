@@ -59,14 +59,41 @@ export default class OctetstreamCodec implements ContentCodec {
         debug("OctetstreamCodec parsing", bytes);
         debug("Parameters", parameters);
 
-        const bigEndian = !(parameters.byteSeq?.includes(Endianness.LITTLE_ENDIAN) === true); // default to big endian
-        let signed = parameters.signed !== "false"; // default to signed
-        const offset = schema?.["ex:bitOffset"] !== undefined ? parseInt(schema["ex:bitOffset"]) : 0;
-        if (parameters.length != null && parseInt(parameters.length) !== bytes.length) {
-            throw new Error("Lengths do not match, required: " + parameters.length + " provided: " + bytes.length);
+        const length =
+            parameters.length != null
+                ? parseInt(parameters.length)
+                : (warn("Missing 'length' parameter necessary for write. I'll do my best"), undefined);
+
+        if (length !== undefined) {
+            if (isNaN(length) || length < 0) {
+                throw new Error("'length' parameter must be a non-negative number");
+            }
+            if (length !== bytes.length) {
+                throw new Error(`Lengths do not match, required: ${length} provided: ${bytes.length}`);
+            }
         }
-        let bitLength: number =
-            schema?.["ex:bitLength"] !== undefined ? parseInt(schema["ex:bitLength"]) : bytes.length * 8;
+
+        let signed = true; // default to signed
+        if (parameters.signed !== undefined) {
+            if (parameters.signed !== "true" && parameters.signed !== "false") {
+                throw new Error("'signed' parameter must be 'true' or 'false'");
+            }
+            signed = parameters.signed === "true";
+        }
+
+        let bitLength = schema?.["ex:bitLength"] !== undefined ? parseInt(schema["ex:bitLength"]) : bytes.length * 8;
+
+        if (isNaN(bitLength) || bitLength < 0) {
+            throw new Error("'ex:bitLength' must be a non-negative number");
+        }
+
+        const offset = schema?.["ex:bitOffset"] !== undefined ? parseInt(schema["ex:bitOffset"]) : 0;
+
+        if (isNaN(offset) || offset < 0) {
+            throw new Error("'ex:bitOffset' must be a non-negative number");
+        }
+
+        const bigEndian = !(parameters.byteSeq?.includes(Endianness.LITTLE_ENDIAN) === true); // default to big endian
         let dataType: string = schema?.type;
 
         if (!dataType) {
@@ -156,8 +183,8 @@ export default class OctetstreamCodec implements ContentCodec {
                         ? bytes.readInt16BE(0)
                         : bytes.readUInt16BE(0)
                     : signed
-                    ? bytes.readInt16LE(0)
-                    : bytes.readUInt16LE(0);
+                      ? bytes.readInt16LE(0)
+                      : bytes.readUInt16LE(0);
 
             case 32:
                 return bigEndian
@@ -165,8 +192,8 @@ export default class OctetstreamCodec implements ContentCodec {
                         ? bytes.readInt32BE(0)
                         : bytes.readUInt32BE(0)
                     : signed
-                    ? bytes.readInt32LE(0)
-                    : bytes.readUInt32LE(0);
+                      ? bytes.readInt32LE(0)
+                      : bytes.readUInt32LE(0);
 
             default: {
                 const result = bigEndian
@@ -174,8 +201,8 @@ export default class OctetstreamCodec implements ContentCodec {
                         ? bytes.readIntBE(0, dataLength / 8)
                         : bytes.readUIntBE(0, dataLength / 8)
                     : signed
-                    ? bytes.readIntLE(0, dataLength / 8)
-                    : bytes.readUIntLE(0, dataLength / 8);
+                      ? bytes.readIntLE(0, dataLength / 8)
+                      : bytes.readUIntLE(0, dataLength / 8);
                 // warn about numbers being too big to be represented as safe integers
                 if (!Number.isSafeInteger(result)) {
                     warn("Result is not a safe integer");
@@ -214,7 +241,8 @@ export default class OctetstreamCodec implements ContentCodec {
         const sortedProperties = Object.getOwnPropertyNames(schema.properties);
         for (const propertyName of sortedProperties) {
             const propertySchema = schema.properties[propertyName];
-            result[propertyName] = this.bytesToValue(bytes, propertySchema, parameters);
+            const length = bytes.length.toString();
+            result[propertyName] = this.bytesToValue(bytes, propertySchema, { ...parameters, length });
         }
         return result;
     }
@@ -222,16 +250,38 @@ export default class OctetstreamCodec implements ContentCodec {
     valueToBytes(value: unknown, schema?: DataSchema, parameters: { [key: string]: string | undefined } = {}): Buffer {
         debug(`OctetstreamCodec serializing '${value}'`);
 
-        if (parameters.length == null) {
-            warn("Missing 'length' parameter necessary for write. I'll do my best");
+        const bigEndian = !(parameters.byteSeq?.includes(Endianness.LITTLE_ENDIAN) === true); // default to big endian
+
+        let signed = true; // default to true
+
+        if (parameters.signed !== undefined) {
+            if (parameters.signed !== "true" && parameters.signed !== "false") {
+                throw new Error("'signed' parameter must be 'true' or 'false'");
+            }
+            signed = parameters.signed === "true";
         }
 
-        const bigEndian = !(parameters.byteSeq?.includes(Endianness.LITTLE_ENDIAN) === true); // default to big endian
-        let signed = parameters.signed !== "false"; // default to signed
-        // byte length of the buffer to be returned
-        let length = parameters.length != null ? parseInt(parameters.length) : undefined;
+        let length =
+            parameters.length != null
+                ? parseInt(parameters.length)
+                : (warn("Missing 'length' parameter necessary for write. I'll do my best"), undefined);
+
+        if (length !== undefined && (isNaN(length) || length < 0)) {
+            throw new Error("'length' parameter must be a non-negative number");
+        }
+
         let bitLength = schema?.["ex:bitLength"] !== undefined ? parseInt(schema["ex:bitLength"]) : undefined;
+
+        if (bitLength !== undefined && (isNaN(bitLength) || bitLength < 0)) {
+            throw new Error("'ex:bitLength' must be a non-negative number");
+        }
+
         const offset = schema?.["ex:bitOffset"] !== undefined ? parseInt(schema["ex:bitOffset"]) : 0;
+
+        if (isNaN(offset) || offset < 0) {
+            throw new Error("'ex:bitOffset' must be a non-negative number");
+        }
+
         let dataType: string = schema?.type ?? undefined;
 
         if (value === undefined) {
@@ -371,12 +421,20 @@ export default class OctetstreamCodec implements ContentCodec {
         const limit = Math.pow(2, signed ? length - 1 : length) - 1;
         // throw error on overflow
         if (signed) {
-            if (value < -limit - 1 || value >= limit) {
-                throw new Error("Integer overflow when representing signed " + value + " in " + length + " bit(s)");
+            if (value < -limit - 1 || value > limit) {
+                throw new Error(
+                    "Integer overflow when representing " + value + " as a signed integer using " + length + " bit(s)"
+                );
             }
         } else {
-            if (value < 0 || value >= limit) {
-                throw new Error("Integer overflow when representing unsigned " + value + " in " + length + " bit(s)");
+            if (value < 0 || value > limit) {
+                throw new Error(
+                    "Integer overflow when representing " +
+                        value +
+                        " as an unsigned integer using " +
+                        length +
+                        " bit(s)"
+                );
             }
         }
 
@@ -402,8 +460,8 @@ export default class OctetstreamCodec implements ContentCodec {
                         ? buf.writeInt16BE(value, 0)
                         : buf.writeUInt16BE(value, 0)
                     : signed
-                    ? buf.writeInt16LE(value, 0)
-                    : buf.writeUInt16LE(value, 0);
+                      ? buf.writeInt16LE(value, 0)
+                      : buf.writeUInt16LE(value, 0);
                 break;
 
             case 4:
@@ -412,8 +470,8 @@ export default class OctetstreamCodec implements ContentCodec {
                         ? buf.writeInt32BE(value, 0)
                         : buf.writeUInt32BE(value, 0)
                     : signed
-                    ? buf.writeInt32LE(value, 0)
-                    : buf.writeUInt32LE(value, 0);
+                      ? buf.writeInt32LE(value, 0)
+                      : buf.writeUInt32LE(value, 0);
                 break;
 
             default:
@@ -534,12 +592,24 @@ export default class OctetstreamCodec implements ContentCodec {
             throw new Error("Missing 'length' parameter necessary for write");
         }
 
-        result = result ?? Buffer.alloc(parseInt(parameters.length));
-        for (const propertyName in schema.properties) {
+        const length = parseInt(parameters.length);
+        const offset = schema["ex:bitOffset"] !== undefined ? parseInt(schema["ex:bitOffset"]) : 0;
+
+        if (isNaN(offset) || offset < 0) {
+            throw new Error("'ex:bitOffset' must be a non-negative number");
+        }
+
+        if (offset > length * 8) {
+            throw new Error(`'ex:bitOffset' ${offset} exceeds 'length' ${length}`);
+        }
+
+        result = result ?? Buffer.alloc(length);
+        // TODO: Use correct type for propertySchema
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const [propertyName, propertySchema] of Object.entries(schema.properties) as [string, any]) {
             if (Object.hasOwnProperty.call(value, propertyName) === false) {
                 throw new Error(`Missing property '${propertyName}'`);
             }
-            const propertySchema = schema.properties[propertyName];
             const propertyValue = value[propertyName];
             const propertyOffset = parseInt(propertySchema["ex:bitOffset"]);
             const propertyLength = parseInt(propertySchema["ex:bitLength"]);
@@ -549,7 +619,7 @@ export default class OctetstreamCodec implements ContentCodec {
             } else {
                 buf = this.valueToBytes(propertyValue, propertySchema, parameters);
             }
-            this.copyBits(buf, propertyOffset, result, propertyOffset, propertyLength);
+            this.copyBits(buf, propertyOffset, result, offset + propertyOffset, propertyLength);
         }
         return result;
     }

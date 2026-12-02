@@ -17,8 +17,15 @@
  * Protocol test suite to test protocol implementations
  */
 
-import { ProtocolClient, Content, DefaultContent, createLoggers, ContentSerdes } from "@node-wot/core";
-import * as TD from "@node-wot/td-tools";
+import {
+    ProtocolClient,
+    Content,
+    DefaultContent,
+    createLoggers,
+    ContentSerdes,
+    Form,
+    SecurityScheme,
+} from "@node-wot/core";
 import * as mqtt from "mqtt";
 import { MqttClientConfig, MqttForm } from "./mqtt";
 import * as url from "url";
@@ -38,7 +45,10 @@ export default class MqttClient implements ProtocolClient {
     private scheme: string;
     private pools: Map<string, MQTTMessagePool> = new Map();
 
-    constructor(private config: MqttClientConfig = {}, secure = false) {
+    constructor(
+        private config: MqttClientConfig = {},
+        secure = false
+    ) {
         this.scheme = "mqtt" + (secure ? "s" : "");
     }
 
@@ -55,7 +65,10 @@ export default class MqttClient implements ProtocolClient {
         const brokerUri: string = `${this.scheme}://` + requestUri.host;
         // Keeping the path as the topic for compatibility reasons.
         // Current specification allows only form["mqv:filter"]
-        const filter = requestUri.pathname.slice(1) ?? form["mqv:filter"];
+        const filter = requestUri.pathname.slice(1) || form["mqv:filter"];
+        if (filter == null) {
+            throw new Error("MqttClient: no filter found in form href or mqv:filter");
+        }
 
         let pool = this.pools.get(brokerUri);
 
@@ -66,7 +79,7 @@ export default class MqttClient implements ProtocolClient {
 
         await pool.connect(brokerUri, this.config);
 
-        pool.subscribe(
+        await pool.subscribe(
             filter,
             (topic: string, message: Buffer) => {
                 next(new Content(contentType, Readable.from(message)));
@@ -85,7 +98,10 @@ export default class MqttClient implements ProtocolClient {
         const brokerUri: string = `${this.scheme}://` + requestUri.host;
         // Keeping the path as the topic for compatibility reasons.
         // Current specification allows only form["mqv:filter"]
-        const filter = requestUri.pathname.slice(1) ?? form["mqv:filter"];
+        const filter = requestUri.pathname.slice(1) || form["mqv:filter"];
+        if (filter == null) {
+            throw new Error("MqttClient: no filter found in form href or mqv:filter");
+        }
 
         let pool = this.pools.get(brokerUri);
 
@@ -115,7 +131,10 @@ export default class MqttClient implements ProtocolClient {
     public async writeResource(form: MqttForm, content: Content): Promise<void> {
         const requestUri = new url.URL(form.href);
         const brokerUri = `${this.scheme}://${requestUri.host}`;
-        const topic = requestUri.pathname.slice(1) ?? form["mqv:topic"];
+        const topic = requestUri.pathname.slice(1) || form["mqv:topic"];
+        if (topic == null) {
+            throw new Error("MqttClient: no topic found in form href or mqv:topic");
+        }
 
         let pool = this.pools.get(brokerUri);
 
@@ -136,8 +155,12 @@ export default class MqttClient implements ProtocolClient {
 
     public async invokeResource(form: MqttForm, content: Content): Promise<Content> {
         const requestUri = new url.URL(form.href);
-        const topic = requestUri.pathname.slice(1);
+        const topic = requestUri.pathname.slice(1) || form["mqv:topic"];
         const brokerUri = `${this.scheme}://${requestUri.host}`;
+
+        if (topic == null) {
+            throw new Error("MqttClient: no topic found in form href or mqv:topic");
+        }
 
         let pool = this.pools.get(brokerUri);
 
@@ -158,7 +181,7 @@ export default class MqttClient implements ProtocolClient {
         return new DefaultContent(Readable.from([]));
     }
 
-    public async unlinkResource(form: TD.Form): Promise<void> {
+    public async unlinkResource(form: Form): Promise<void> {
         const requestUri = new url.URL(form.href);
         const brokerUri: string = `${this.scheme}://` + requestUri.host;
         const topic = requestUri.pathname.slice(1);
@@ -188,12 +211,12 @@ export default class MqttClient implements ProtocolClient {
         if (this.client) return this.client.endAsync();
     }
 
-    public setSecurity(metadata: Array<TD.SecurityScheme>, credentials?: MqttClientSecurityParameters): boolean {
+    public setSecurity(metadata: Array<SecurityScheme>, credentials?: MqttClientSecurityParameters): boolean {
         if (metadata === undefined || !Array.isArray(metadata) || metadata.length === 0) {
             warn(`MqttClient received empty security metadata`);
             return false;
         }
-        const security: TD.SecurityScheme = metadata[0];
+        const security: SecurityScheme = metadata[0];
 
         if (security.scheme === "basic") {
             if (credentials === undefined) {

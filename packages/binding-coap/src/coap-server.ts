@@ -17,7 +17,6 @@
  * CoAP Server based on coap by mcollina
  */
 
-import * as TD from "@node-wot/td-tools";
 import Servient, {
     ProtocolServer,
     ContentSerdes,
@@ -26,19 +25,23 @@ import Servient, {
     ProtocolHelpers,
     Content,
     createLoggers,
+    Form,
 } from "@node-wot/core";
 import { Socket } from "dgram";
 import { Server, createServer, registerFormat, IncomingMessage, OutgoingMessage } from "coap";
 import slugify from "slugify";
 import { Readable } from "stream";
 import { MdnsIntroducer } from "./mdns-introducer";
-import { PropertyElement, DataSchema } from "wot-thing-description-types";
+import { PropertyElement, DataSchema, ActionElement, EventElement } from "wot-thing-description-types";
 import { CoapServerConfig } from "./coap";
 import { DataSchemaValue } from "wot-typescript-definitions";
+import { getPropertyOpValues } from "./util";
 
 const { debug, warn, info, error } = createLoggers("binding-coap", "coap-server");
 
 type CoreLinkFormatParameters = Map<string, string[] | number[]>;
+
+type AffordanceElement = PropertyElement | ActionElement | EventElement;
 
 // TODO: Move to core?
 type AugmentedInteractionOptions = WoT.InteractionOptions & { formIndex: number };
@@ -155,10 +158,16 @@ export default class CoapServer implements ProtocolServer {
     }
 
     private createThingUrlPath(thing: ExposedThing) {
-        const urlPath = slugify(thing.title, { lower: true });
+        let urlPath = slugify(thing.title, { lower: true });
 
+        // avoid URL clashes
         if (this.things.has(urlPath)) {
-            return Helpers.generateUniqueName(urlPath);
+            let uniqueUrlPath;
+            let nameClashCnt = 2;
+            do {
+                uniqueUrlPath = urlPath + "_" + nameClashCnt++;
+            } while (this.things.has(uniqueUrlPath));
+            urlPath = uniqueUrlPath;
         }
 
         return urlPath;
@@ -192,9 +201,7 @@ export default class CoapServer implements ProtocolServer {
             return;
         }
 
-        if (thing.forms == null) {
-            thing.forms = [];
-        }
+        thing.forms ??= [];
 
         const form = this.createAffordanceForm(base, this.PROPERTY_DIR, offeredMediaType, opValues, thing.uriVariables);
 
@@ -228,21 +235,36 @@ export default class CoapServer implements ProtocolServer {
         return opValues;
     }
 
+    private addFormToAffordance(form: Form, affordance: AffordanceElement): void {
+        const affordanceForms = affordance.forms;
+        if (affordanceForms == null) {
+            affordance.forms = [form];
+        } else {
+            affordanceForms.push(form);
+        }
+    }
+
     private fillInPropertyBindingData(thing: ExposedThing, base: string, offeredMediaType: string) {
         for (const [propertyName, property] of Object.entries(thing.properties)) {
-            const opValues = ProtocolHelpers.getPropertyOpValues(property);
-            const form = this.createAffordanceForm(
-                base,
-                this.PROPERTY_DIR,
-                offeredMediaType,
-                opValues,
-                thing.uriVariables,
-                propertyName,
-                property.uriVariables
-            );
+            const [readWriteOpValues, observeOpValues] = getPropertyOpValues(property);
+            for (const formOpValues of [observeOpValues, readWriteOpValues]) {
+                if (formOpValues.length === 0) {
+                    continue;
+                }
 
-            property.forms.push(form);
-            this.logHrefAssignment(form, "Property", propertyName);
+                const form = this.createAffordanceForm(
+                    base,
+                    this.PROPERTY_DIR,
+                    offeredMediaType,
+                    formOpValues,
+                    thing.uriVariables,
+                    propertyName,
+                    property.uriVariables
+                );
+
+                this.addFormToAffordance(form, property);
+                this.logHrefAssignment(form, "Property", propertyName);
+            }
         }
     }
 
@@ -258,7 +280,7 @@ export default class CoapServer implements ProtocolServer {
                 action.uriVariables
             );
 
-            action.forms.push(form);
+            this.addFormToAffordance(form, action);
             this.logHrefAssignment(form, "Action", actionName);
         }
     }
@@ -275,7 +297,7 @@ export default class CoapServer implements ProtocolServer {
                 event.uriVariables
             );
 
-            event.forms.push(form);
+            this.addFormToAffordance(form, event);
             this.logHrefAssignment(form, "Event", eventName);
         }
     }
@@ -287,8 +309,9 @@ export default class CoapServer implements ProtocolServer {
         opValues: string | string[],
         thingUriVariables: PropertyElement["uriVariables"],
         affordanceName?: string,
-        affordanceUriVariables?: PropertyElement["uriVariables"]
-    ): TD.Form {
+        affordanceUriVariables?: PropertyElement["uriVariables"],
+        subprotocol?: string
+    ): Form {
         const affordanceNamePattern = Helpers.updateInteractionNameWithUriVariablePattern(
             affordanceName ?? "",
             affordanceUriVariables,
@@ -301,13 +324,14 @@ export default class CoapServer implements ProtocolServer {
             href += `/${encodeURIComponent(affordanceNamePattern)}`;
         }
 
-        const form = new TD.Form(href, offeredMediaType);
+        const form = new Form(href, offeredMediaType);
         form.op = opValues;
+        form.subprotocol = subprotocol;
 
         return form;
     }
 
-    private logHrefAssignment(form: TD.Form, affordanceType: string, affordanceName: string) {
+    private logHrefAssignment(form: Form, affordanceType: string, affordanceName: string) {
         debug(`CoapServer on port ${this.port} assigns '${form.href}' to ${affordanceType} '${affordanceName}'`);
     }
 
@@ -337,7 +361,7 @@ export default class CoapServer implements ProtocolServer {
                 this.coreResources.delete(name);
                 this.mdnsIntroducer?.delete(name);
 
-                info(`CoapServer succesfully destroyed '${exposedThing.title}'`);
+                info(`CoapServer successfully destroyed '${exposedThing.title}'`);
                 return true;
             }
         }
@@ -580,7 +604,7 @@ export default class CoapServer implements ProtocolServer {
     }
 
     private async handleReadMultipleProperties(
-        forms: TD.Form[],
+        forms: Form[],
         req: IncomingMessage,
         contentType: string,
         thing: ExposedThing,
@@ -779,15 +803,15 @@ export default class CoapServer implements ProtocolServer {
             } else {
                 this.sendChangedResponse(res);
             }
-        } catch (errror) {
-            const errorMessage = `${error}`;
+        } catch (err) {
+            const errorMessage = `${err}`;
             error(`CoapServer on port ${this.getPort()} got internal error on invoke '${req.url}': ${errorMessage}`);
             this.sendResponse(res, "5.00", errorMessage);
         }
     }
 
     private createInteractionOptions(
-        forms: TD.Form[],
+        forms: Form[],
         thing: ExposedThing,
         req: IncomingMessage,
         contentType: string,

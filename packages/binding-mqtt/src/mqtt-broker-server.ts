@@ -23,7 +23,6 @@ import * as url from "url";
 import { AuthenticateError, Client, Server, Aedes } from "aedes";
 import * as net from "net";
 import * as tls from "tls";
-import * as TD from "@node-wot/td-tools";
 import { MqttBrokerServerConfig, MqttForm } from "./mqtt";
 import {
     ProtocolServer,
@@ -32,6 +31,7 @@ import {
     ContentSerdes,
     ProtocolHelpers,
     Content,
+    Form,
     createLoggers,
 } from "@node-wot/core";
 import { InteractionOptions } from "wot-typescript-definitions";
@@ -65,7 +65,7 @@ export default class MqttBrokerServer implements ProtocolServer {
     private port = -1;
     private address?: string = undefined;
 
-    private brokerURI: string;
+    private brokerURI?: string;
 
     private readonly things: Map<string, ExposedThing> = new Map();
 
@@ -77,31 +77,14 @@ export default class MqttBrokerServer implements ProtocolServer {
     private hostedBroker?: net.Server;
 
     constructor(config: MqttBrokerServerConfig) {
-        this.config = config ?? this.defaults;
-        this.config.uri = this.config.uri ?? this.defaults.uri;
-
         // if there is a MQTT protocol indicator missing, add this
-        if (config.uri.indexOf("://") === -1) {
+        if (config.uri?.indexOf("://") === -1) {
             config.uri = this.scheme + "://" + config.uri;
         }
 
         this.brokerURI = config.uri;
-
-        const selfHost = config.selfHost ?? false;
-        if (selfHost) {
-            this.hostedServer = Server({});
-            let server;
-            if (config.key) {
-                server = tls.createServer({ key: config.key, cert: config.cert }, this.hostedServer.handle);
-            } else {
-                server = net.createServer(this.hostedServer.handle);
-            }
-            const parsed = new url.URL(this.brokerURI);
-            const port = parseInt(parsed.port);
-            this.port = port > 0 ? port : 1883;
-            this.hostedBroker = server.listen(port, parsed.hostname);
-            this.hostedServer.authenticate = this.selfHostAuthentication.bind(this);
-        }
+        this.config = config ?? this.defaults;
+        this.config.uri = this.config.uri ?? this.defaults.uri;
     }
 
     public async expose(thing: ExposedThing): Promise<void> {
@@ -124,15 +107,15 @@ export default class MqttBrokerServer implements ProtocolServer {
 
         this.things.set(name, thing);
 
-        for (const propertyName in thing.properties) {
+        for (const propertyName of Object.keys(thing.properties)) {
             this.exposeProperty(name, propertyName, thing);
         }
 
-        for (const actionName in thing.actions) {
+        for (const actionName of Object.keys(thing.actions)) {
             this.exposeAction(name, actionName, thing);
         }
 
-        for (const eventName in thing.events) {
+        for (const eventName of Object.keys(thing.events)) {
             this.exposeEvent(name, eventName, thing);
         }
 
@@ -150,7 +133,7 @@ export default class MqttBrokerServer implements ProtocolServer {
         const writeOnly: boolean = property.writeOnly ?? false;
         if (!writeOnly) {
             const href = this.brokerURI + "/" + topic;
-            const form = new TD.Form(href, ContentSerdes.DEFAULT);
+            const form = new Form(href, ContentSerdes.DEFAULT);
             form.op = ["readproperty", "observeproperty", "unobserveproperty"];
             property.forms.push(form);
             debug(`MqttBrokerServer at ${this.brokerURI} assigns '${href}' to property '${propertyName}'`);
@@ -172,7 +155,7 @@ export default class MqttBrokerServer implements ProtocolServer {
         if (!readOnly) {
             const href = this.brokerURI + "/" + topic + "/writeproperty";
             this.broker.subscribe(topic + "/writeproperty");
-            const form = new TD.Form(href, ContentSerdes.DEFAULT);
+            const form = new Form(href, ContentSerdes.DEFAULT);
             form.op = ["writeproperty"];
             thing.properties[propertyName].forms.push(form);
             debug(`MqttBrokerServer at ${this.brokerURI} assigns '${href}' to property '${propertyName}'`);
@@ -186,7 +169,7 @@ export default class MqttBrokerServer implements ProtocolServer {
         this.broker.subscribe(topic);
 
         const href = this.brokerURI + "/" + topic;
-        const form = new TD.Form(href, ContentSerdes.DEFAULT);
+        const form = new Form(href, ContentSerdes.DEFAULT);
         form.op = ["invokeaction"];
         thing.actions[actionName].forms.push(form);
         debug(`MqttBrokerServer at ${this.brokerURI} assigns '${href}' to Action '${actionName}'`);
@@ -367,51 +350,49 @@ export default class MqttBrokerServer implements ProtocolServer {
         }
 
         if (removedThing != null) {
-            info(`MqttBrokerServer succesfully destroyed '${removedThing.title}'`);
+            info(`MqttBrokerServer successfully destroyed '${removedThing.title}'`);
         } else {
             info(`MqttBrokerServer failed to destroy thing with thingId '${thingId}'`);
         }
         return removedThing !== undefined;
     }
 
-    public start(servient: Servient): Promise<void> {
-        return new Promise<void>((resolve, reject) => {
-            if (this.brokerURI === undefined) {
-                warn(`No broker defined for MQTT server binding - skipping`);
-                resolve();
-            } else {
-                // try to connect to the broker without or with credentials
-                if (this.config.psw === undefined) {
-                    debug(`MqttBrokerServer trying to connect to broker at ${this.brokerURI}`);
-                } else if (this.config.clientId === undefined) {
-                    debug(`MqttBrokerServer trying to connect to secured broker at ${this.brokerURI}`);
-                } else if (this.config.protocolVersion === undefined) {
-                    debug(
-                        `MqttBrokerServer trying to connect to secured broker at ${this.brokerURI} with client ID ${this.config.clientId}`
-                    );
-                } else {
-                    debug(
-                        `MqttBrokerServer trying to connect to secured broker at ${this.brokerURI} with client ID ${this.config.clientId}`
-                    );
-                }
-
-                this.broker = mqtt.connect(this.brokerURI, this.config);
-
-                this.broker.on("connect", () => {
-                    info(`MqttBrokerServer connected to broker at ${this.brokerURI}`);
-
-                    const parsed = new url.URL(this.brokerURI);
-                    this.address = parsed.hostname;
-                    const port = parseInt(parsed.port);
-                    this.port = port > 0 ? port : 1883;
-                    resolve();
-                });
-                this.broker.on("error", (err: Error) => {
-                    error(`MqttBrokerServer could not connect to broker at ${this.brokerURI}`);
-                    reject(err);
-                });
+    public async start(servient: Servient): Promise<void> {
+        if (this.brokerURI === undefined) {
+            warn(`No broker defined for MQTT server binding - skipping`);
+        } else {
+            const selfHost = this.config.selfHost ?? false;
+            if (selfHost) {
+                await this.startBroker();
             }
-        });
+            // try to connect to the broker without or with credentials
+            if (this.config.psw === undefined) {
+                debug(`MqttBrokerServer trying to connect to broker at ${this.brokerURI}`);
+            } else if (this.config.clientId === undefined) {
+                debug(`MqttBrokerServer trying to connect to secured broker at ${this.brokerURI}`);
+            } else if (this.config.protocolVersion === undefined) {
+                debug(
+                    `MqttBrokerServer trying to connect to secured broker at ${this.brokerURI} with client ID ${this.config.clientId}`
+                );
+            } else {
+                debug(
+                    `MqttBrokerServer trying to connect to secured broker at ${this.brokerURI} with client ID ${this.config.clientId}`
+                );
+            }
+
+            try {
+                this.broker = await mqtt.connectAsync(this.brokerURI, this.config);
+                info(`MqttBrokerServer connected to broker at ${this.brokerURI}`);
+
+                const parsed = new url.URL(this.brokerURI);
+                this.address = parsed.hostname;
+                const port = parseInt(parsed.port);
+                this.port = port > 0 ? port : 1883;
+            } catch (err) {
+                error(`MqttBrokerServer could not connect to broker at ${this.brokerURI}`);
+                throw err;
+            }
+        }
     }
 
     public async stop(): Promise<void> {
@@ -423,9 +404,7 @@ export default class MqttBrokerServer implements ProtocolServer {
         if (this.hostedBroker !== undefined) {
             // When the broker is hosted, we need to close it.
             // Both this.hostedBroker and this.hostedServer are defined at the same time.
-            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
             await new Promise<void>((resolve) => this.hostedServer!.close(() => resolve()));
-            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
             await new Promise<void>((resolve) => this.hostedBroker!.close(() => resolve()));
         }
     }
@@ -462,5 +441,40 @@ export default class MqttBrokerServer implements ProtocolServer {
             return;
         }
         done(null, true);
+    }
+
+    private async startBroker() {
+        return new Promise<void>((resolve, reject) => {
+            if (this.brokerURI == null) {
+                throw new Error("Unexpected configuration state. Broker was started but brokerURI is null");
+            }
+
+            this.hostedServer = Server({});
+            let server: tls.Server | net.Server;
+            if (this.config.key) {
+                server = tls.createServer({ key: this.config.key, cert: this.config.cert }, this.hostedServer.handle);
+            } else {
+                server = net.createServer(this.hostedServer.handle);
+            }
+            const parsed = new url.URL(this.brokerURI);
+            const port = parseInt(parsed.port);
+
+            this.port = port > 0 ? port : 1883;
+            this.hostedServer.authenticate = this.selfHostAuthentication.bind(this);
+
+            const errorListener = (err: Error) => {
+                error(`error listening for ${this.brokerURI}, ${err}`);
+                reject(err);
+            };
+            server.once("error", errorListener);
+
+            debug(`MqttBrokerServer creating server for ${this.brokerURI}`);
+            this.hostedBroker = server.listen(port, parsed.hostname, () => {
+                debug(`MqttBrokerServer listening ${this.brokerURI}`);
+                // clean up listener if not called
+                server.removeListener("error", errorListener);
+                resolve();
+            });
+        });
     }
 }

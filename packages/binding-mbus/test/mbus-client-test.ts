@@ -25,24 +25,11 @@ chai.use(chaiAsPromised);
 describe("mbus client test", () => {
     let client: MBusClient;
 
-    before(() => {
-        // Turn off logging to have a clean test log
-        console.debug = () => {
-            /* nothing */
-        };
-        console.warn = () => {
-            /* nothing */
-        };
-    });
-
     beforeEach(() => {
         client = new MBusClient();
     });
     afterEach(() => {
         client.stop();
-    });
-    after(() => {
-        /* nothing */
     });
 
     it("should override form values with URL", () => {
@@ -53,7 +40,6 @@ describe("mbus client test", () => {
             "mbus:unitID": 1,
         };
 
-        // eslint-disable-next-line dot-notation
         client["overrideFormFromURLPath"](form);
         form["mbus:unitID"].should.be.equal(2, "Form value not overridden");
         if (form["mbus:offset"] != null) {

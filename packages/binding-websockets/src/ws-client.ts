@@ -17,14 +17,12 @@
  * WebSockets client
  */
 
-import { ProtocolClient, Content, createLoggers } from "@node-wot/core";
-import { Form, SecurityScheme } from "@node-wot/td-tools";
+import { ProtocolClient, Content, Form, SecurityScheme, createLoggers } from "@node-wot/core";
 import { Subscription } from "rxjs/Subscription";
 
 const { debug, warn } = createLoggers("binding-websockets", "ws-client");
 
 export default class WebSocketClient implements ProtocolClient {
-    // eslint-disable-next-line no-useless-constructor
     constructor() {
         // TODO: implement and remove eslint-ignore-useless-constructor
     }

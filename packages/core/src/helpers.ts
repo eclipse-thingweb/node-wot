@@ -29,15 +29,15 @@ import * as os from "os";
 
 // imports for fetchTD
 import Servient from "./servient";
-import * as TD from "@node-wot/td-tools";
+import { ThingModelHelpers, Resolver } from "@thingweb/thing-model";
+import { Form, Thing, ThingInteraction } from "./thing-description";
 import * as TDT from "wot-thing-description-types";
 import { ContentSerdes } from "./content-serdes";
 import Ajv, { ValidateFunction, ErrorObject } from "ajv";
+import addFormats from "ajv-formats";
 import TDSchema from "wot-thing-description-types/schema/td-json-schema-validation.json";
 import { DataSchemaValue, ExposedThingInit } from "wot-typescript-definitions";
 import { SomeJSONSchema } from "ajv/dist/types/json-schema";
-import { ThingInteraction, ThingModelHelpers } from "@node-wot/td-tools";
-import { Resolver } from "@node-wot/td-tools/src/resolver-interface";
 import { PropertyElement, DataSchema } from "wot-thing-description-types";
 import { createLoggers } from "./logger";
 
@@ -45,16 +45,9 @@ const { debug, error, warn } = createLoggers("core", "helpers");
 
 const tdSchema = TDSchema;
 // RegExps take from https://github.com/ajv-validator/ajv-formats/blob/master/src/formats.ts
-const ajv = new Ajv({ strict: false })
-    .addFormat(
-        "iri-reference",
-        /^(?:[a-z][a-z0-9+\-.]*:)?(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'"()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?(?:\?(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i
-    )
-    .addFormat("uri", /^(?:[a-z][a-z0-9+\-.]*:)(?:\/?\/)?[^\s]*$/)
-    .addFormat(
-        "date-time",
-        /^\d\d\d\d-[0-1]\d-[0-3]\d[t\s](?:[0-2]\d:[0-5]\d:[0-5]\d|23:59:60)(?:\.\d+)?(?:z|[+-]\d\d(?::?\d\d)?)$/
-    );
+const ajv = new Ajv({ strict: false });
+addFormats(ajv);
+
 export default class Helpers implements Resolver {
     static tsSchemaValidator = ajv.compile(Helpers.createExposeThingInitSchema(tdSchema)) as ValidateFunction;
 
@@ -93,8 +86,8 @@ export default class Helpers implements Resolver {
         } else {
             const interfaces = os.networkInterfaces();
 
-            for (const iface in interfaces) {
-                interfaces[iface]?.forEach((entry) => {
+            for (const iface of Object.values(interfaces)) {
+                iface?.forEach((entry) => {
                     debug(`AddressHelper found ${entry.address}`);
                     if (entry.internal === false) {
                         if (entry.family === "IPv4") {
@@ -131,6 +124,7 @@ export default class Helpers implements Resolver {
         return address;
     }
 
+    /** @deprecated see https://github.com/eclipse-thingweb/node-wot/issues/1351 */
     public static generateUniqueName(name: string): string {
         const suffix = name.match(/.+_([0-9]+)$/);
         if (suffix !== null) {
@@ -152,6 +146,14 @@ export default class Helpers implements Resolver {
         }
     }
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    static structuredClone<T = any>(value: T): T {
+        // TODO built-in structuredClone() still seems to cause issues
+        // see for example https://github.com/eclipse-thingweb/node-wot/issues/1252
+        // return structuredClone(value); // Note: use in future
+        return JSON.parse(JSON.stringify(value));
+    }
+
     // TODO: specialize fetch to retrieve just thing descriptions
     // see https://github.com/eclipse-thingweb/node-wot/issues/1055
     public fetch(uri: string): Promise<unknown> {
@@ -159,7 +161,7 @@ export default class Helpers implements Resolver {
             const client = this.srv.getClientFor(Helpers.extractScheme(uri));
             debug(`WoTImpl fetching TD from '${uri}' with ${client}`);
             client
-                .readResource(new TD.Form(uri, ContentSerdes.TD))
+                .readResource(new Form(uri, ContentSerdes.TD))
                 .then(async (content) => {
                     if (content.type !== ContentSerdes.TD && content.type !== ContentSerdes.JSON_LD) {
                         warn(`WoTImpl received TD with media type '${content.type}' from ${uri}`);
@@ -195,12 +197,12 @@ export default class Helpers implements Resolver {
      */
     public static extend<T, U>(first: T, second: U): T & U {
         const result = <T & U>{};
-        for (const id in first) {
-            (<Record<string, unknown>>result)[id] = (<Record<string, unknown>>first)[id];
+        for (const [id, value] of Object.entries(first as Record<string, unknown>)) {
+            (<Record<string, unknown>>result)[id] = value;
         }
-        for (const id in second) {
+        for (const [id, value] of Object.entries(second as Record<string, unknown>)) {
             if (!Object.prototype.hasOwnProperty.call(result, id)) {
-                (<Record<string, unknown>>result)[id] = (<Record<string, unknown>>second)[id];
+                (<Record<string, unknown>>result)[id] = value;
             }
         }
         return result;
@@ -209,7 +211,7 @@ export default class Helpers implements Resolver {
     public static async parseInteractionOutput(response: WoT.InteractionOutput): Promise<DataSchemaValue> {
         try {
             return await response.value();
-        } catch (err) {
+        } catch {
             // TODO if response.value() fails, try low-level stream read
             error("parseInteractionOutput low-level stream not implemented");
             throw new Error("parseInteractionOutput low-level stream not implemented");
@@ -217,10 +219,41 @@ export default class Helpers implements Resolver {
     }
 
     /**
+     * Extracts a value from an object based on a JSON path.
+     * Supports dot-notation or JSON Pointer-like notation (e.g., "/value", "value", "state.status").
+     * @param data The object to extract from
+     * @param path The path string
+     * @returns The extracted value, or undefined if the path is not found
+     */
+    public static extractDataFromPath(data: unknown, path: string): DataSchemaValue | undefined {
+        if (data == null) {
+            return undefined;
+        }
+
+        let cleanPath = path;
+        if (cleanPath.startsWith("/")) {
+            cleanPath = cleanPath.substring(1);
+        }
+
+        const parts = cleanPath.split(/[./]/);
+        let current: unknown = data;
+
+        for (const part of parts) {
+            if (current != null && typeof current === "object" && part in current) {
+                current = (current as Record<string, unknown>)[part];
+            } else {
+                return undefined;
+            }
+        }
+
+        return current as DataSchemaValue;
+    }
+
+    /**
      * Helper function to remove reserved keywords in required property of TD JSON Schema
      */
     static createExposeThingInitSchema(tdSchema: unknown): SomeJSONSchema {
-        const tdSchemaCopy = structuredClone(tdSchema) as SomeJSONSchema;
+        const tdSchemaCopy = Helpers.structuredClone(tdSchema) as SomeJSONSchema;
 
         if (tdSchemaCopy.required !== undefined) {
             const reservedKeywords: Array<string> = [
@@ -240,9 +273,9 @@ export default class Helpers implements Resolver {
             }
         }
 
-        if (tdSchemaCopy.definitions !== undefined) {
-            for (const prop in tdSchemaCopy.definitions) {
-                tdSchemaCopy.definitions[prop] = this.createExposeThingInitSchema(tdSchemaCopy.definitions[prop]);
+        if (tdSchemaCopy.definitions != null) {
+            for (const [prop, propValue] of Object.entries(tdSchemaCopy.definitions) ?? []) {
+                tdSchemaCopy.definitions[prop] = this.createExposeThingInitSchema(propValue);
             }
         }
 
@@ -305,9 +338,7 @@ export default class Helpers implements Resolver {
             options = { uriVariables: {} };
         }
 
-        for (const varKey in thingUriVariables) {
-            const varValue = thingUriVariables[varKey];
-
+        for (const [varKey, varValue] of Object.entries(thingUriVariables)) {
             if (!(varKey in uriVariables) && "default" in varValue) {
                 uriVariables[varKey] = varValue.default;
             }
@@ -318,7 +349,7 @@ export default class Helpers implements Resolver {
     }
 
     public static validateInteractionOptions(
-        thing: TD.Thing,
+        thing: Thing,
         ti: ThingInteraction,
         options?: WoT.InteractionOptions
     ): boolean {
@@ -347,7 +378,7 @@ export default class Helpers implements Resolver {
      */
     static parseUrlParameters(
         url: string | undefined,
-        globalUriVariables: { [key: string]: TD.DataSchema } = {},
+        globalUriVariables: { [key: string]: DataSchema } = {},
         uriVariables: { [k: string]: DataSchema } = {}
     ): Record<string, unknown> {
         const params: Record<string, unknown> = {};

@@ -22,10 +22,18 @@ import * as https from "https";
 
 import { Subscription } from "rxjs/Subscription";
 
-import * as TD from "@node-wot/td-tools";
-// for Security definition
-
-import { ProtocolClient, Content, ProtocolHelpers, createLoggers, ContentSerdes } from "@node-wot/core";
+import {
+    ProtocolClient,
+    Content,
+    ProtocolHelpers,
+    createLoggers,
+    ContentSerdes,
+    SecurityScheme,
+    BasicSecurityScheme,
+    BearerSecurityScheme,
+    APIKeySecurityScheme,
+    OAuth2SecurityScheme,
+} from "@node-wot/core";
 import { HttpForm, HttpHeader, HttpConfig, HTTPMethodName, TuyaCustomBearerSecurityScheme } from "./http";
 import fetch, { Request, RequestInit, Response } from "node-fetch";
 import { Buffer } from "buffer";
@@ -112,12 +120,13 @@ export default class HttpClient implements ProtocolClient {
     }
 
     public async readResource(form: HttpForm): Promise<Content> {
-        const request = await this.generateFetchRequest(form, "GET");
+        // See https://www.w3.org/TR/wot-thing-description11/#contentType-usage
+        // Case: 1B
+        const headers = form.contentType != null ? [["accept", form.contentType]] : [["accept", ContentSerdes.DEFAULT]];
+        const request = await this.generateFetchRequest(form, "GET", { headers });
         debug(`HttpClient (readResource) sending ${request.method} to ${request.url}`);
 
-        const result = await this.fetch(request);
-
-        this.checkFetchResponse(result);
+        const result = await this.doFetch(request);
 
         debug(`HttpClient received headers: ${JSON.stringify(result.headers.raw())}`);
         debug(`HttpClient received Content-Type: ${result.headers.get("content-type")}`);
@@ -139,11 +148,9 @@ export default class HttpClient implements ProtocolClient {
                 request.url
             }`
         );
-        const result = await this.fetch(request);
+        const result = await this.doFetch(request);
 
         debug(`HttpClient received ${result.status} from ${result.url}`);
-
-        this.checkFetchResponse(result);
 
         debug(`HttpClient received headers: ${JSON.stringify(result.headers.raw())}`);
     }
@@ -155,7 +162,12 @@ export default class HttpClient implements ProtocolClient {
         complete?: () => void
     ): Promise<Subscription> {
         const defaultSubprotocol = "longpoll";
-        const subprotocol = form.subprotocol ?? defaultSubprotocol;
+        let subprotocol = form.subprotocol;
+
+        if (subprotocol == null) {
+            warn(`Subscribing to ${form.href} using long polling for form without subprotocol`);
+            subprotocol = defaultSubprotocol;
+        }
 
         let internalSubscription: InternalSubscription;
         if (subprotocol === defaultSubprotocol) {
@@ -171,11 +183,21 @@ export default class HttpClient implements ProtocolClient {
         this.activeSubscriptions.set(form.href, internalSubscription);
         return new Subscription(() => {
             internalSubscription.close();
+            this.activeSubscriptions.delete(form.href);
         });
     }
 
     public async invokeResource(form: HttpForm, content?: Content): Promise<Content> {
         const headers = content != null ? [["content-type", content.type]] : [];
+        // See https://www.w3.org/TR/wot-thing-description11/#contentType-usage
+        // Cases: 1C and 2A
+        if (form.response?.contentType != null) {
+            headers.push(["accept", form.response?.contentType]);
+        } else if (form.contentType != null) {
+            headers.push(["accept", form.contentType]);
+        } else {
+            headers.push(["accept", ContentSerdes.DEFAULT]);
+        }
 
         const request = await this.generateFetchRequest(form, "POST", {
             headers,
@@ -188,12 +210,10 @@ export default class HttpClient implements ProtocolClient {
             } to ${request.url}`
         );
 
-        const result = await this.fetch(request);
+        const result = await this.doFetch(request);
 
         debug(`HttpClient received ${result.status} from ${request.url}`);
         debug(`HttpClient received Content-Type: ${result.headers.get("content-type")}`);
-
-        this.checkFetchResponse(result);
 
         // in browsers node-fetch uses the native fetch, which returns a ReadableStream
         // not complaint with node. Therefore we have to force the conversion here.
@@ -207,6 +227,7 @@ export default class HttpClient implements ProtocolClient {
 
         if (internalSub) {
             internalSub.close();
+            this.activeSubscriptions.delete(form.href);
         } else {
             warn(`HttpClient cannot unlink ${form.href} no subscription found`);
         }
@@ -219,7 +240,8 @@ export default class HttpClient implements ProtocolClient {
         const headers: HeadersInit = {
             Accept: "application/td+json",
         };
-        const response = await fetch(uri, { headers });
+        const request = await this.generateFetchRequest({ href: uri }, "GET", headers);
+        const response = await this.doFetch(request);
         const body = ProtocolHelpers.toNodeStream(response.body as Readable);
         return new Content(response.headers.get("content-type") ?? "application/td+json", body);
     }
@@ -229,33 +251,35 @@ export default class HttpClient implements ProtocolClient {
     }
 
     public async stop(): Promise<void> {
+        this.activeSubscriptions.forEach((subscription) => subscription.close());
+        this.activeSubscriptions.clear();
         // When running in browser mode, Agent.destroy() might not exist.
         this.agent?.destroy?.();
     }
 
-    public setSecurity(metadata: Array<TD.SecurityScheme>, credentials?: unknown): boolean {
+    public setSecurity(metadata: Array<SecurityScheme>, credentials?: unknown): boolean {
         if (metadata === undefined || !Array.isArray(metadata) || metadata.length === 0) {
             warn("HttpClient without security");
             return false;
         }
 
         // TODO support for multiple security schemes
-        const security: TD.SecurityScheme = metadata[0];
+        const security: SecurityScheme = metadata[0];
         switch (security.scheme) {
             case "basic": {
-                const securityBasic: TD.BasicSecurityScheme = <TD.BasicSecurityScheme>security;
+                const securityBasic: BasicSecurityScheme = <BasicSecurityScheme>security;
 
                 this.credential = new BasicCredential(credentials as BasicCredentialConfiguration, securityBasic);
                 break;
             }
             case "bearer": {
-                const securityBearer: TD.BearerSecurityScheme = <TD.BearerSecurityScheme>security;
+                const securityBearer: BearerSecurityScheme = <BearerSecurityScheme>security;
 
                 this.credential = new BearerCredential(credentials as BearerCredentialConfiguration, securityBearer);
                 break;
             }
             case "apikey": {
-                const securityAPIKey: TD.APIKeySecurityScheme = <TD.APIKeySecurityScheme>security;
+                const securityAPIKey: APIKeySecurityScheme = <APIKeySecurityScheme>security;
 
                 this.credential = new BasicKeyCredential(
                     credentials as BasicKeyCredentialConfiguration,
@@ -264,7 +288,7 @@ export default class HttpClient implements ProtocolClient {
                 break;
             }
             case "oauth2": {
-                const securityOAuth: TD.OAuth2SecurityScheme = <TD.OAuth2SecurityScheme>security;
+                const securityOAuth: OAuth2SecurityScheme = <OAuth2SecurityScheme>security;
 
                 if (securityOAuth.flow === "client") {
                     securityOAuth.flow = "client_credentials";
@@ -336,7 +360,7 @@ export default class HttpClient implements ProtocolClient {
 
         const url = HttpClient.fixLocalhostName(form.href);
 
-        requestInit.method = form["htv:methodName"] ? form["htv:methodName"] : defaultMethod;
+        requestInit.method = form["htv:methodName"] ?? defaultMethod;
 
         requestInit.headers = requestInit.headers ?? [];
         requestInit.headers = requestInit.headers as string[][];
@@ -346,12 +370,20 @@ export default class HttpClient implements ProtocolClient {
 
             const headers = form["htv:headers"] as Array<HttpHeader>;
             for (const option of headers) {
+                // override defaults
+                requestInit.headers = requestInit.headers.filter(
+                    (header) => header[0].toLowerCase() !== option["htv:fieldName"].toLowerCase()
+                );
                 requestInit.headers.push([option["htv:fieldName"], option["htv:fieldValue"]]);
             }
         } else if (typeof form["htv:headers"] === "object") {
             debug(`HttpClient got Form SINGLE-ENTRY 'headers' ${form["htv:headers"]}`);
 
             const option = form["htv:headers"] as HttpHeader;
+            // override defaults
+            requestInit.headers = requestInit.headers.filter(
+                (header) => header[0].toLowerCase() !== option["htv:fieldName"].toLowerCase()
+            );
             requestInit.headers.push([option["htv:fieldName"], option["htv:fieldValue"]]);
         }
 
@@ -376,13 +408,34 @@ export default class HttpClient implements ProtocolClient {
         return request;
     }
 
-    private async fetch(request: Request, content?: Content) {
-        const result = await fetch(request, { body: content?.body });
+    /**
+     * Performs the fetch operation for the given request.
+     *
+     * This method is intended to be overridden in browser implementations due to differences
+     * in how the fetch operation handles streams in the request body.
+     *
+     * @param request - The HTTP request to be sent.
+     * @returns A promise that resolves to the HTTP response.
+     */
+    protected _fetch(request: Request): Promise<Response> {
+        // TODO: need investigation. Even if the request has already a body
+        // if we don't pass it again to the fetch as request init the stream is
+        // not correctly consumed
+        // see https://github.com/eclipse-thingweb/node-wot/issues/1366.
+        return fetch(request, { body: request.body });
+    }
+
+    private async doFetch(request: Request) {
+        const result = await this._fetch(request);
 
         if (HttpClient.isOAuthTokenExpired(result, this.credential)) {
             this.credential = await (this.credential as OAuthCredential).refreshToken();
-            return await fetch(await this.credential.sign(request));
+            const resultAuth = await this._fetch(await this.credential.sign(request));
+            this.checkFetchResponse(resultAuth);
+            return resultAuth;
         }
+
+        this.checkFetchResponse(result);
 
         return result;
     }

@@ -19,8 +19,9 @@ import WoTImpl from "./wot-impl";
 import ExposedThing from "./exposed-thing";
 import { ProtocolClientFactory, ProtocolServer, ProtocolClient } from "./protocol-interfaces";
 import ContentManager, { ContentCodec } from "./content-serdes";
-import { v4 } from "uuid";
+import { randomUUID } from "crypto";
 import { createLoggers } from "./logger";
+import { Helpers, Thing } from "./core";
 
 const { debug, warn } = createLoggers("core", "servient");
 
@@ -30,9 +31,21 @@ export default class Servient {
     private things: Map<string, ExposedThing> = new Map<string, ExposedThing>();
     private credentialStore: Map<string, Array<unknown>> = new Map<string, Array<unknown>>();
 
-    /** add a new codec to support a mediatype; offered mediatypes are listed in TDs */
-    public addMediaType(codec: ContentCodec, offered = false): void {
-        ContentManager.addCodec(codec, offered);
+    /**
+     * Data schema mapping for extracting values from nested response objects.
+     * @experimental
+     */
+    public dataSchemaMapping: Thing["nw:dataSchemaMapping"];
+
+    #wotInstance?: typeof WoT;
+    #shutdown = false;
+
+    /**
+     * add a new codec to support a mediatype; offered mediatypes are listed in TDs.
+     * With a scheme, the codec applies only to forms using that URI scheme.
+     */
+    public addMediaType(codec: ContentCodec, offered = false, scheme?: string): void {
+        ContentManager.addCodec(codec, offered, scheme);
     }
 
     public expose(thing: ExposedThing): Promise<void> {
@@ -46,24 +59,24 @@ export default class Servient {
         debug(`Servient exposing '${thing.title}'`);
 
         // What is a good way to to convey forms information like contentType et cetera for interactions
-        const tdTemplate: WoT.ThingDescription = JSON.parse(JSON.stringify(thing));
+        const tdTemplate: WoT.ThingDescription = Helpers.structuredClone(thing) as WoT.ThingDescription;
 
         // initializing forms fields
         thing.forms = [];
-        for (const name in thing.properties) {
+        for (const property of Object.values(thing.properties)) {
             // eslint-disable-next-line @typescript-eslint/ban-ts-comment
             // @ts-ignore
-            thing.properties[name].forms = [];
+            property.forms = [];
         }
-        for (const name in thing.actions) {
+        for (const action of Object.values(thing.actions)) {
             // eslint-disable-next-line @typescript-eslint/ban-ts-comment
             // @ts-ignore
-            thing.actions[name].forms = [];
+            action.forms = [];
         }
-        for (const name in thing.events) {
+        for (const event of Object.values(thing.events)) {
             // eslint-disable-next-line @typescript-eslint/ban-ts-comment
             // @ts-ignore
-            thing.events[name].forms = [];
+            event.forms = [];
         }
 
         const serverPromises: Promise<void>[] = [];
@@ -80,7 +93,7 @@ export default class Servient {
 
     public addThing(thing: ExposedThing): boolean {
         if (!thing.id) {
-            thing.id = "urn:uuid:" + v4();
+            thing.id = "urn:uuid:" + randomUUID();
             warn(`Servient generating ID for '${thing.title}': '${thing.id}'`);
         }
 
@@ -174,16 +187,13 @@ export default class Servient {
     }
 
     public addCredentials(credentials: Record<string, unknown>): void {
-        if (typeof credentials === "object") {
-            for (const i in credentials) {
-                debug(`Servient storing credentials for '${i}'`);
-                let currentCredentials = this.credentialStore.get(i);
-                if (!currentCredentials) {
-                    currentCredentials = [];
-                    this.credentialStore.set(i, currentCredentials);
-                }
-                currentCredentials.push(credentials[i]);
+        for (const [credentialKey, credentialValue] of Object.entries(credentials ?? {})) {
+            debug(`Servient storing credentials for '${credentialKey}'`);
+            const currentCredentials = this.credentialStore.get(credentialKey) ?? [];
+            if (currentCredentials.length === 0) {
+                this.credentialStore.set(credentialKey, currentCredentials);
             }
+            currentCredentials.push(credentialValue);
         }
     }
 
@@ -210,18 +220,36 @@ export default class Servient {
 
     // will return WoT object
     public async start(): Promise<typeof WoT> {
+        if (this.#wotInstance !== undefined) {
+            debug("Servient started already -> nop -> returning previous WoT implementation");
+            return this.#wotInstance;
+        }
+        if (this.#shutdown) {
+            throw Error("Servient cannot be started (again) since it was already stopped");
+        }
+
         const serverStatus: Array<Promise<void>> = [];
         this.servers.forEach((server) => serverStatus.push(server.start(this)));
         this.clientFactories.forEach((clientFactory) => clientFactory.init());
 
         await Promise.all(serverStatus);
-        return new WoTImpl(this);
+        return (this.#wotInstance = new WoTImpl(this));
     }
 
     public async shutdown(): Promise<void> {
+        if (this.#wotInstance === undefined) {
+            throw Error("Servient cannot be shutdown, wasn't even started");
+        }
+        if (this.#shutdown) {
+            debug("Servient shutdown already -> nop");
+            return;
+        }
+
         this.clientFactories.forEach((clientFactory) => clientFactory.destroy());
 
         const promises = this.servers.map((server) => server.stop());
         await Promise.all(promises);
+        this.#shutdown = true;
+        this.#wotInstance = undefined; // clean-up reference
     }
 }

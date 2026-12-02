@@ -17,7 +17,7 @@
  * Protocol test suite to test protocol implementations
  */
 
-import { Form } from "@node-wot/td-tools";
+import { Form } from "@node-wot/core";
 
 export { default as MqttClient } from "./mqtt-client";
 export { default as MqttClientFactory } from "./mqtt-client-factory";
@@ -51,7 +51,7 @@ export interface MqttClientConfig {
 }
 
 export interface MqttBrokerServerConfig {
-    uri: string;
+    uri?: string;
     user?: string;
     psw?: string;
     clientId?: string;

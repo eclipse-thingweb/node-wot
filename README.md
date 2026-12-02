@@ -1,18 +1,19 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/eclipse-thingweb/website/master/misc/thingweb_logo_for_dark_bg.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/eclipse-thingweb/website/master/misc/thingweb_logo.svg">
-  <img title="ThingWeb" alt="Thingweb logo" src="https://raw.githubusercontent.com/eclipse-thingweb/website/master/misc/thingweb_logo.svg" width="300">
+<h1>
+  <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/eclipse-thingweb/thingweb/master/brand/logos/node-wot_for_dark_bg.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/eclipse-thingweb/thingweb/master/brand/logos/node-wot.svg">
+  <img title="ThingWeb node-wot" alt="Thingweb node-wot logo" src="https://raw.githubusercontent.com/eclipse-thingweb/thingweb/master/brand/logos/node-wot.svg" width="300">
 </picture>
-
-## node-wot
+</h1>
 
 > A fast and extensible framework to connect any device with your application
 
 [![Default CI Pipeline](https://github.com/eclipse-thingweb/node-wot/actions/workflows/ci.yaml/badge.svg)](https://github.com/eclipse-thingweb/node-wot/actions/workflows/ci.yaml)
-[<img alt="npm" src="https://img.shields.io/npm/dw/@node-wot/td-tools">](https://npm-stat.com/charts.html?package=%40node-wot%2Ftd-tools)
+[<img alt="npm" src="https://img.shields.io/npm/dw/@node-wot/core">](https://npm-stat.com/charts.html?package=%40node-wot%2Fcore)
 [![codecov](https://codecov.io/gh/eclipse-thingweb/node-wot/branch/master/graph/badge.svg)](https://codecov.io/gh/eclipse-thingweb/node-wot)
 [![Telegram Group](https://img.shields.io/endpoint?color=neon&url=https%3A%2F%2Ftg.sumanjay.workers.dev%2Fnodewot)](https://t.me/nodewot)
 [![Discord](https://img.shields.io/badge/Discord-7289DA?logo=discord&logoColor=white&label=node-wot)](https://discord.gg/JXY2Jzefz3)
+[![Static Badge](https://img.shields.io/badge/Show%20Adopters%20and%20Users-%2331b8a3ff?logoColor=31b8a3ff)](https://github.com/eclipse-thingweb/node-wot#adopters)
 
 The Eclipse Thingweb node-wot is a framework for implementing [Web of Things](https://www.w3.org/WoT/) servers and clients in Node.js. It is written from the ground up with Typescript with the goal of providing a fast and extensible framework for IoT applications. Node-wot wants to give developers the ability to create complex business logic without worrying about protocol and low-level details leveraging on a standard metadata format, the [Thing Description (TD)](https://www.w3.org/TR/wot-thing-description11/). Thanks to the TD abstraction developers can find a set of satellite tools to create their applications in a fast and easy way.
 
@@ -55,18 +56,14 @@ For further information please refer to the official [W3C Web of Things](https:/
 
 ## Installation
 
-The framework can be used in two ways: as a library or as a CLI tool. In this section we will explain how to install the framework in both ways.
+The framework is composed by different packages that users can use as they please. The core package is @node-wot/core and it is the only mandatory package to install. The other packages are bindings that allow the framework to communicate with different protocols.
 
-### As a library
-
-The framework is composed by different packages that users can use as they please. The core package is `@node-wot/core` and it is the only mandatory package to install. The other packages are bindings that allow the framework to communicate with different protocols and optionally we offer a set of tools in the `@node-wot/td-tools` package.
-
-#### Node.js
+### Prerequisite: Node.js with build tools
 
 > [!WARNING]
-> We no longer actively support Node.js version 16 and lower.
+> We no longer actively support Node.js version 18 and lower.
 
--   [Node.js](https://nodejs.org/) version 18+
+-   [Node.js](https://nodejs.org/) version 20+
 -   [npm](https://www.npmjs.com/) version 9+
 
 Platforms specific prerequisites:
@@ -80,33 +77,52 @@ Platforms specific prerequisites:
 -   Mac OS: Meet the [node-gyp](https://github.com/nodejs/node-gyp#installation) requirements:
     -   `xcode-select --install`
 
-If you want to use node-wot as a library in your Node.js application, you can use npm to install the node-wot packages that you need. To do so, `cd` inside your application folder, and run:
+### As a library
+
+If you want to use node-wot as a library in your Node.js application, you can use npm to install the node-wot packages that you need.
+Todo so, `cd` inside your application folder and install at least the mandatory core package:
 
 ```
-npm i @node-wot/core @node-wot/binding-http --save
+npm i @node-wot/core
 ```
 
-#### Browser
-
-To use node-wot as a browser-side JavaScript Library, the browser needs to support ECMAScript 2015.
-Supported browsers include:
-
--   Microsoft Edge 15 and later
--   Firefox 54 and later
--   Chrome 58 and later
--   Safari 10 and later
-
-Using a browser with only ES5 support (e.g., IE 11) might be possible if you add polyfills. If you want to use node-wot as a library in your browser application, you can install the `@node-wot/browser-bundle` as following:
+Usually, your application needs at least one protocol binding to commmunicate, e.g.,:
 
 ```
-npm i @node-wot/browser-bundle --save
+npm i @node-wot/binding-http
 ```
 
-you can find more installation options in the specific [package README](./packages/browser-bundle/README.md).
+In case the application shall consume Thing Descriptions that are stored locally, you would also need the `file` binding:
+
+```
+npm i @node-wot/binding-file
+```
+
+You see other available bindings in the [packages folder](./packages), which you can install via `npm i @node-wot/<package-name>`.
+
+### In the browser
+
+To use node-wot as JavaScript library insde the Web browser, it needs to support ECMAScript 2015+. Using a browser with only ES5 support (e.g., IE 11) might be possible if you add polyfills.
+
+If you want to use node-wot as a library in your browser application,`cd` inside your application folder and install the browser bundle:
+
+```
+npm i @node-wot/browser-bundle
+```
+
+You can find more (non-)installation options in the specific [package README](./packages/browser-bundle/README.md).
 
 ### As a CLI tool
 
-You can alternatively use node-wot via its command line interface (CLI). Please visit the [CLI tool's Readme](<[url](https://github.com/eclipse-thingweb/node-wot/tree/master/packages/cli)>) to find out more.
+You can alternatively use node-wot via its command line interface (CLI). Please visit the [CLI tool README](https://github.com/eclipse-thingweb/node-wot/tree/master/packages/cli) to find out more.
+
+#### As global tool
+
+To make the `node-wot` command available on your machine, install the CLI tool in the global scope:
+
+```
+npm i @node-wot/cli -g
+```
 
 #### As a docker image
 
@@ -124,16 +140,16 @@ Go into the repository:
 cd node-wot
 ```
 
-Build the Docker image named `wot-servient` from the `Dockerfile`:
+Build the Docker image named `node-wot` from the `Dockerfile`:
 
 ```
 npm run build:docker
 ```
 
-Run the wot-servient as a container:
+Run the `node-wot` as a container:
 
 ```
-docker run --rm wot-servient -h
+docker run --rm node-wot -h
 ```
 
 ## Examples
@@ -182,6 +198,7 @@ Now supposing you want to interact with the device, you have to consume its Thin
 // Required steps to create a servient for a client
 const { Servient } = require("@node-wot/core");
 const { HttpClientFactory } = require("@node-wot/binding-http");
+const { setTimeout } = require("timers/promises");
 
 const servient = new Servient();
 servient.addClientFactory(new HttpClientFactory(null));
@@ -190,10 +207,12 @@ servient.start().then(async (WoT) => {
     const td = await WoT.requestThingDescription("http://localhost:8080/counter");
     // Then from here on you can consume the thing
     let thing = await WoT.consume(td);
-    thing.observeProperty("count", async (data) => { console.log("count:", await data.value()); });
+    const subscription = await thing.observeProperty("count", async (data) => { console.log("count:", await data.value()); });
     for (let i = 0; i < 5; i++) {
         await thing.invokeAction("increment");
+        await setTimeout(50);
     }
+    await subscription.stop();
 }).catch((err) => { console.error(err); });
 ```
 
@@ -218,9 +237,6 @@ If you execute both scripts you will see `count: ${count}` printed 5 times. We h
 > [!NOTE]
 > More protocols can be easily added by implementing `ProtocolClient`, `ProtocolClientFactory`, and `ProtocolServer` interface.
 
-> [!NOTE]
-> The bindings for [binding-fujitsu](https://github.com/eclipse-thingweb/node-wot/tree/v0.7.x/packages/binding-fujitsu) and [binding-oracle](https://github.com/eclipse-thingweb/node-wot/tree/v0.7.x/packages/binding-oracle) were removed after `v0.7.x` due to lack of maintainers.
-
 ### MediaType Support
 
 -   JSON :heavy_check_mark:
@@ -239,12 +255,12 @@ Can't find your preferred MediaType? More codecs can be easily added by implemen
 Run all the steps above including "Link Packages" and then run this:
 
 ```
-wot-servient -h
+node-wot -h
 cd examples/scripts
-wot-servient
+node-wot
 ```
 
-Without the "Link Packages" step, the `wot-servient` command is not available and `node` needs to be used (e.g., Windows CMD shell):
+Without the "Link Packages" step, the `node-wot` command is not available and `node` needs to be used (e.g., Windows CMD shell):
 
 ```
 # expose
@@ -264,9 +280,9 @@ First [build the docker image](#as-a-docker-image) and then run the counter exam
 
 ```
 # expose
-docker run -it --init -p 8080:8080/tcp -p 5683:5683/udp -v "$(pwd)"/examples:/srv/examples --rm wot-servient /srv/examples/scripts/counter.js
+docker run -it --init -p 8080:8080/tcp -p 5683:5683/udp -v "$(pwd)"/examples:/srv/examples --rm node-wot /srv/examples/scripts/counter.js
 # consume
-docker run -it --init -v "$(pwd)"/examples:/srv/examples --rm --net=host wot-servient /srv/examples/scripts/counter-client.js --client-only
+docker run -it --init -v "$(pwd)"/examples:/srv/examples --rm --net=host node-wot /srv/examples/scripts/counter-client.js --client-only
 ```
 
 -   The counter exposes the HTTP endpoint at 8080/tcp and the CoAP endpoint at 5683/udp and they are bound to the host machine (with `-p 8080:8080/tcp -p 5683:5683/udp`).
@@ -287,9 +303,9 @@ We offer online simulated Things that are available to be used by anyone.
 
 Their TDs are available at the following links:
 
--   Counter: HTTP at <http://plugfest.thingweb.io:8083/counter> and CoAP at <coap://plugfest.thingweb.io:5683/counter>
--   Smart Coffee Machine: HTTP at <http://plugfest.thingweb.io:8083/smart-coffee-machine> and CoAP at <coap://plugfest.thingweb.io:5683/smart-coffee-machine>
--   TestThing: HTTP at <http://plugfest.thingweb.io:8083/testthing> and CoAP at <coap://plugfest.thingweb.io:5683/testthing>
+-   Counter: HTTP at <http://plugfest.thingweb.io/counter>
+-   Smart Coffee Machine: HTTP at <http://plugfest.thingweb.io/http-advanced-coffee-machine>
+-   TestThing: HTTP at <http://plugfest.thingweb.io/http-data-schema-thing>
 -   Presence sensor: MQTT at <https://zion.vaimee.com/things/urn:uuid:0a028f8e-8a91-4aaf-a346-9a48d440fd7c>
 -   Smart Clock: CoAP at <https://zion.vaimee.com/things/urn:uuid:913cf8cb-3687-4d98-8d2f-f6f27cfc7162>
 -   Simple Coffee Machine: HTTP at <https://zion.vaimee.com/things/urn:uuid:7ba2bca0-a7f6-47b3-bdce-498caa33bbaf>
@@ -305,6 +321,51 @@ Below are small explanations of what they can be used for:
 -   Presence Sensor: It mocks the detection of a person by firing an event every 5 seconds.
 -   Smart Clock: It simply has a property affordance for the time. However, it runs 60 times faster than real-time to allow time-based decisions that can be easily tested.
 -   Simple Coffee Machine: This is a simpler simulation of the coffee machine above.
+
+## Experimental Features
+
+### Data Mapping per Thing
+
+node-wot allows configuration of "Data Mapping" which extracts specific values from a Thing's response object (e.g., getting `123` from a wrapper `{ value: 123, timestamp: ... }`). This is useful when the Interaction only cares about an inner value but the Thing returns a wrapper object.
+
+This is configured using the experimental node-wot `nw:dataSchemaMapping` vocabulary in the Thing Description. It can be defined at the Thing level or globally injected via the `Servient` configuration:
+
+```json
+{
+    "title": "MyThing",
+    "properties": {
+        "status": {
+            "type": "integer",
+            "forms": [{ "href": "/status" }]
+        }
+    },
+    "nw:dataSchemaMapping": {
+        "nw:property": {
+            "nw:valuePath": "/value"
+        },
+        "nw:action": {
+            "nw:valuePath": "/value"
+        },
+        "nw:event": {
+            "nw:valuePath": "/value"
+        }
+    }
+}
+```
+
+The `nw:valuePath` supports simple JSON Pointer-like notation (e.g., `/value` or `value/nested`) or dot-notation (e.g., `value.nested`) and is evaluated _after_ content deserialization but _before_ JSON Schema validation. Currently, the `nw:` vocabulary is hardcoded internally and doesn't explicitly require an `@context` definition for node-wot to process it.
+
+Servient-level configuration can be added to naturally inject this vocabulary to any consumed or exposed Thing Descriptions without the application needing to do it manually. In the `wot-servient.conf.json` file, you can specify this parameter under the `"servient"` key:
+
+```json
+{
+    "servient": {
+        "dataSchemaMapping": {
+            "nw:property": { "nw:valuePath": "/value" }
+        }
+    }
+}
+```
 
 ## Documentation
 
@@ -347,15 +408,6 @@ cs.addCodec(new JsonCodec("application/calendar+json"));
 cs.addCodec(new MyCodec("application/myType"));
 
 ```
-
-### TD Tooling
-
-The package [td-tools](https://github.com/eclipse-thingweb/node-wot/tree/master/packages/td-tools) provides utilities around Thing Description (TD) tooling:
-
--   Thing Description (TD) parsing
--   Thing Model (TM) tooling
--   [Asset Interface Description (AID)](https://github.com/eclipse-thingweb/node-wot/tree/master/packages/td-tools/src/util) utility
--   ...
 
 ### Logging
 
@@ -432,6 +484,12 @@ sudo ln -sf /usr/local/n/versions/node/<VERSION>/bin/node /usr/bin/node
 
 Please check out our [contributing guidelines](CONTRIBUTING.md) for more details.
 
+## Adopters
+
+If you are using Eclipse Thingweb node-wot within your organization, please support us by adding your logo to the [Eclipse IoT adopters list](https://iot.eclipse.org/adopters/#iot.thingweb).
+To do so, simply open an issue at [the Eclipse Gitlab](https://gitlab.eclipse.org/eclipsefdn/it/api/eclipsefdn-project-adopters/-/issues/new?issuable_template=adopter_request) by providing the name of your organization, its logo, and a link to your organization or team.
+You should be affiliated with that organization for the issue to be implemented.
+
 ## License
 
 Dual-licensed under:
@@ -447,6 +505,14 @@ Please also see the additional [notices](NOTICE.md) and [how to contribute](CONT
 <details>
 <summary>details</summary>
 
+### Running tests
+
+We distinguish between the following set of tests.
+
+-   `npm run test` runs the default set of tests (without browser tests)
+-   `npm run test:browser` runs the browser tests only (requires [Playwright](https://playwright.dev/))
+-   `npm run test:all` runs the combination of the afore mentioned tests
+
 ### Publishing on NPM
 
 Run `npm publish --workspaces` in root node-wot folder.
@@ -456,6 +522,5 @@ Run `npm publish --workspaces` in root node-wot folder.
 1. Delete `package-lock.json` file
 1. Delete _any_ local cache (like `node_modules` folders etc.)
 1. Run `npm install`
-1. Run `npm dedupe` (see https://github.com/eclipse-thingweb/node-wot/pull/765#issuecomment-1133772886)
 
 </details>

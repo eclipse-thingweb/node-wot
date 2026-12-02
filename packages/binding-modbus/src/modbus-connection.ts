@@ -123,13 +123,13 @@ export type ModbusFormWithDefaults = ModbusForm &
     Required<
         Pick<
             ModbusForm,
-            | "modbus:function"
-            | "modbus:entity"
-            | "modbus:unitID"
-            | "modbus:address"
-            | "modbus:quantity"
-            | "modbus:timeout"
-            | "modbus:pollingTime"
+            | "modv:function"
+            | "modv:entity"
+            | "modv:unitID"
+            | "modv:address"
+            | "modv:quantity"
+            | "modv:timeout"
+            | "modv:pollingTime"
         >
     >;
 
@@ -142,7 +142,7 @@ export class ModbusConnection {
     client: ModbusRTU;
     connecting: boolean;
     connected: boolean;
-    timer: NodeJS.Timer | null; // connection idle timer
+    timer: NodeJS.Timeout | null; // connection idle timer
     currentTransaction: ModbusTransaction | null; // transaction currently in progress or null
     queue: Array<ModbusTransaction>; // queue of further transactions
     config: {
@@ -285,7 +285,7 @@ export class ModbusConnection {
                 // inform and clean up all the operations that the connection cannot be recovered
                 while (this.queue.length > 0) {
                     const transaction = this.queue.shift();
-                    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- queue.length > 0
+                    // queue.length > 0
                     transaction!.operations.forEach((operation) => {
                         operation.failed(error instanceof Error ? error : new Error(JSON.stringify(error)));
                     });
@@ -293,7 +293,7 @@ export class ModbusConnection {
             }
         } else if (this.client.isOpen && this.currentTransaction == null && this.queue.length > 0) {
             // take next transaction from queue and execute
-            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- queue.length > 0
+            // queue.length > 0
             this.currentTransaction = this.queue.shift()!;
             try {
                 await this.currentTransaction.execute();
@@ -445,11 +445,11 @@ export class PropertyOperation {
     reject?: (reason?: Error) => void;
 
     constructor(form: ModbusFormWithDefaults, endianness: Endianness, content?: Buffer) {
-        this.unitId = form["modbus:unitID"];
-        this.registerType = form["modbus:entity"];
-        this.base = form["modbus:address"];
-        this.quantity = form["modbus:quantity"];
-        this.function = form["modbus:function"] as ModbusFunction;
+        this.unitId = form["modv:unitID"];
+        this.registerType = form["modv:entity"];
+        this.base = form["modv:address"];
+        this.quantity = form["modv:quantity"];
+        this.function = form["modv:function"] as ModbusFunction;
         this.endianness = endianness;
         this.contentType = form.contentType ?? ContentSerdes.DEFAULT;
         this.content = content;

@@ -14,11 +14,17 @@
  ********************************************************************************/
 
 import { Subscription } from "rxjs/Subscription";
-import { promisify } from "util";
 import { Readable } from "stream";
-
-import { ProtocolClient, Content, ContentSerdes, createLoggers } from "@node-wot/core";
-import { Form, SecurityScheme } from "@node-wot/td-tools";
+import { URL } from "url";
+import {
+    ProtocolClient,
+    Content,
+    Form,
+    SecurityScheme,
+    createLoggers,
+    AllOfSecurityScheme,
+    OneOfSecurityScheme,
+} from "@node-wot/core";
 
 import {
     ClientSession,
@@ -30,26 +36,56 @@ import {
     DataValue,
     TimestampsToReturn,
     MonitoringMode,
-    VariantLike,
     DataType,
     IBasicSession,
     VariantArrayType,
     Variant,
     VariantOptions,
+    SecurityPolicy,
+    getExtraDataTypeManager,
 } from "node-opcua-client";
-import { ArgumentDefinition, getBuiltInDataType } from "node-opcua-pseudo-session";
-
-import { makeNodeId, NodeId, NodeIdLike, NodeIdType, resolveNodeId } from "node-opcua-nodeid";
-import { AttributeIds, BrowseDirection, makeResultMask } from "node-opcua-data-model";
+import {
+    AnonymousIdentity,
+    ArgumentDefinition,
+    findBasicDataType,
+    getBuiltInDataType,
+    readNamespaceArray,
+    UserIdentityInfo,
+} from "node-opcua-pseudo-session";
+import { NodeId, NodeIdLike, resolveNodeId } from "node-opcua-nodeid";
+import { AttributeIds } from "node-opcua-data-model";
 import { makeBrowsePath } from "node-opcua-service-translate-browse-path";
 import { StatusCodes } from "node-opcua-status-code";
+import { coercePrivateKeyPem } from "node-opcua-crypto";
+import { Argument, MessageSecurityMode, UserTokenType } from "node-opcua-types";
+import { isGoodish2 } from "node-opcua";
 
-import { schemaDataValue } from "./codec";
-import { FormElementProperty } from "wot-thing-description-types";
-import { opcuaJsonEncodeVariant } from "node-opcua-json";
-import { Argument, BrowseDescription, BrowseResult } from "node-opcua-types";
-import { isGoodish2, ReferenceTypeIds } from "node-opcua";
+import { OPCUACAuthenticationScheme, OPCUAChannelSecurityScheme } from "./security-scheme";
+import { CertificateManagerSingleton } from "./certificate-manager-singleton";
+import { resolveChannelSecurity, resolvedUserIdentity } from "./opcua-security-resolver";
+import { findMostSecureChannel } from "./find-most-secure-channel";
 
+import {
+    resolveContentFormat,
+    encodeDataValue,
+    decodeToDataValue,
+    convertVariant,
+    parseJsonPayload,
+    refuseStructure,
+    viewFormat,
+    OPCUA_UABINARY,
+    OPCUAView,
+} from "./opcua-content-negotiation";
+import {
+    argumentsToVariant,
+    decodeUABinaryDataValue,
+    encodeUABinaryDataValue,
+    holdsStructure,
+    registerConnectionContext,
+    unregisterConnectionContext,
+    ConnectionContext,
+    variantToArguments,
+} from "./ua-binary";
 const { debug } = createLoggers("binding-opcua", "opcua-protocol-client");
 
 export type Command = "Read" | "Write" | "Subscribe";
@@ -64,151 +100,156 @@ export type NodeIdLike2 = NodeIdLike & {
 };
 
 export interface FormPartialNodeDescription {
-    "opcua:nodeId": NodeIdLike | NodeByBrowsePath;
+    /** @deprecated use href instead */
+    "opcua:nodeId"?: NodeIdLike | NodeByBrowsePath;
 }
 
 export interface OPCUAForm extends Form, FormPartialNodeDescription {}
-
-export interface OPCUAFormElement extends FormElementProperty, FormPartialNodeDescription {}
-
-export interface OPCUAFormInvoke extends OPCUAForm {
-    "opcua:method": NodeIdLike | NodeByBrowsePath;
-}
-export interface OPCUAFormSubscribe extends OPCUAForm {
-    "opcua:samplingInterval"?: number;
-}
 
 interface OPCUAConnection {
     session: ClientSession;
     client: OPCUAClient;
     subscription: ClientSubscription;
-}
-
-type Resolver = (...arg: [...unknown[]]) => void;
-
-interface OPCUAConnectionEx extends OPCUAConnection {
-    pending?: Resolver[];
-}
-
-export function findBasicDataTypeC(
-    session: IBasicSession,
-    dataTypeId: NodeId,
-    callback: (err: Error | null, dataType?: DataType) => void
-): void {
-    const resultMask = makeResultMask("ReferenceType");
-
-    if (dataTypeId.identifierType === NodeIdType.NUMERIC && Number(dataTypeId.value) <= 25) {
-        // we have a well-known DataType
-        callback(null, dataTypeId.value as DataType);
-    } else {
-        // let's browse for the SuperType of this object
-        const nodeToBrowse = new BrowseDescription({
-            browseDirection: BrowseDirection.Inverse,
-            includeSubtypes: false,
-            nodeId: dataTypeId,
-            referenceTypeId: makeNodeId(ReferenceTypeIds.HasSubtype),
-            resultMask,
-        });
-
-        session.browse(nodeToBrowse, (err: Error | null, browseResult?: BrowseResult) => {
-            /* istanbul ignore next */
-            if (err) {
-                return callback(err);
-            }
-
-            /* istanbul ignore next */
-            if (!browseResult) {
-                return callback(new Error("Internal Error"));
-            }
-
-            browseResult.references = browseResult.references ?? /* istanbul ignore next */ [];
-            const baseDataType = browseResult.references[0].nodeId;
-            return findBasicDataTypeC(session, baseDataType, callback);
-        });
-    }
-}
-const findBasicDataType: (session: IBasicSession, dataTypeId: NodeId) => Promise<DataType | undefined> =
-    promisify(findBasicDataTypeC);
-
-function _variantToJSON(variant: Variant, contentType: string) {
-    contentType = contentType.split(";")[0];
-
-    switch (contentType) {
-        case "application/opcua+json": {
-            return opcuaJsonEncodeVariant(variant, true);
-        }
-        case "application/json": {
-            return opcuaJsonEncodeVariant(variant, false);
-        }
-        default: {
-            throw new Error("Unsupported content type here : " + contentType);
-        }
-    }
+    namespaceArray?: string[];
 }
 
 export class OPCUAProtocolClient implements ProtocolClient {
-    private _connections: Map<string, OPCUAConnectionEx> = new Map<string, OPCUAConnectionEx>();
+    private _connections = new Map<string, Promise<OPCUAConnection>>();
 
-    private async _withConnection<T>(form: OPCUAForm, next: (connection: OPCUAConnection) => Promise<T>): Promise<T> {
-        const endpoint = form.href;
-        const matchesScheme: boolean = endpoint?.match(/^opc.tcp:\/\//) != null;
-        if (!matchesScheme) {
-            debug(`invalid opcua:endpoint ${endpoint} specified`);
-            throw new Error("Invalid OPCUA endpoint " + endpoint);
-        }
-        let c: OPCUAConnectionEx | undefined = this._connections.get(endpoint);
-        if (!c) {
-            const client = OPCUAClient.create({
-                endpointMustExist: false,
-                connectionStrategy: {
-                    maxRetry: 1,
-                },
-            });
-            client.on("backoff", () => {
-                debug(`connection:backoff: cannot connection to  ${endpoint}`);
-            });
+    private _securityMode: MessageSecurityMode = MessageSecurityMode.None;
+    private _securityPolicy: SecurityPolicy = SecurityPolicy.None;
+    private _useAutoChannel: boolean = false;
+    private _userIdentity: UserIdentityInfo = <AnonymousIdentity>{ type: UserTokenType.Anonymous };
 
-            c = {
-                client,
-                pending: [] as Resolver[],
-            } as OPCUAConnectionEx; // but incomplete still
+    /**
+     * return the number of active connections to an OPCUA Server
+     */
+    public get connectionCount() {
+        return this._connections.size;
+    }
+    private async _createConnection(endpoint: string): Promise<OPCUAConnection> {
+        debug(`_createConnection: creating new connection to ${endpoint}`);
 
-            this._connections.set(endpoint, c);
-            try {
-                await client.connect(endpoint);
-                const session = await client.createSession();
-                c.session = session;
+        const clientCertificateManager = await CertificateManagerSingleton.getCertificateManager();
 
-                const subscription = await session.createSubscription2({
-                    maxNotificationsPerPublish: 100,
-                    publishingEnabled: true,
-                    requestedLifetimeCount: 100,
-                    requestedPublishingInterval: 250,
-                    requestedMaxKeepAliveCount: 10,
-                    priority: 1,
-                });
-                c.subscription = subscription;
+        let securityMode = this._securityMode;
+        let securityPolicy = this._securityPolicy;
 
-                const p = c.pending;
-                c.pending = undefined;
-                p && p.forEach((t) => t());
-
-                this._connections.set(endpoint, c);
-            } catch (err) {
-                throw new Error("Cannot connected to endpoint " + endpoint + "\nmsg = " + (<Error>err).message);
+        if (this._useAutoChannel) {
+            if (securityMode === MessageSecurityMode.Invalid) {
+                const mostSecure = await findMostSecureChannel(endpoint);
+                securityMode = mostSecure.messageSecurityMode;
+                securityPolicy = mostSecure.securityPolicy;
+                debug(
+                    `_createConnection: auto-selected security mode ${MessageSecurityMode[securityMode]} with policy ${securityPolicy}`
+                );
             }
         }
-        if (c.pending) {
-            await new Promise((resolve) => {
-                c?.pending?.push(resolve);
+
+        const client = OPCUAClient.create({
+            endpointMustExist: false,
+            connectionStrategy: {
+                maxRetry: 1,
+            },
+            securityMode,
+            securityPolicy,
+            clientCertificateManager,
+        });
+
+        client.on("backoff", () => {
+            debug(`connection:backoff: cannot connect to ${endpoint}`);
+        });
+
+        try {
+            await client.connect(endpoint);
+            debug(`_createConnection: client connected to ${endpoint}`);
+
+            // adjust with private key
+            if (this._userIdentity.type === UserTokenType.Certificate && !this._userIdentity.privateKey) {
+                const internalKey = await clientCertificateManager.getPrivateKey();
+                const privateKeyPem = coercePrivateKeyPem(internalKey);
+                this._userIdentity.privateKey = privateKeyPem;
+            }
+            const session = await client.createSession(this._userIdentity);
+            debug(`_createConnection: session created for ${endpoint}`);
+
+            const subscription = await session.createSubscription2({
+                maxNotificationsPerPublish: 100,
+                publishingEnabled: true,
+                requestedLifetimeCount: 100,
+                requestedPublishingInterval: 250,
+                requestedMaxKeepAliveCount: 10,
+                priority: 1,
             });
+            debug(`_createConnection: subscription created for ${endpoint}`);
+
+            return { client, session, subscription };
+        } catch (err) {
+            // Make sure to disconnect if any post-connection step fails
+            await client.disconnect();
+            const errMessage = `Failed to establish a full connection to ${endpoint}: ${(err as Error).message}`;
+            debug(errMessage);
+            throw new Error(errMessage);
         }
-        return next(c);
+    }
+
+    private async _withConnection<T>(form: OPCUAForm, next: (connection: OPCUAConnection) => Promise<T>): Promise<T> {
+        const href = form.href;
+        if (!href) {
+            const err = new Error("Invalid OPCUA endpoint: href is missing in form");
+            debug(err.message);
+            throw err;
+        }
+
+        // Use modern URL API and ensure path is included for endpoint uniqueness
+        let endpoint: string;
+        try {
+            const parsedUrl = new URL(href);
+            if (parsedUrl.protocol !== "opc.tcp:") {
+                throw new Error(`Unsupported protocol: ${parsedUrl.protocol}`);
+            }
+            // We use the full href as the canonical endpoint identifier, without the query and fragment
+            parsedUrl.hash = "";
+            parsedUrl.search = "";
+            endpoint = parsedUrl.href;
+        } catch (err) {
+            debug(`Invalid OPCUA endpoint href: ${href}. Error: ${(err as Error).message}`);
+            throw new Error(`Invalid OPCUA endpoint: ${href}`);
+        }
+
+        let connectionPromise = this._connections.get(endpoint);
+
+        if (!connectionPromise) {
+            debug(`_withConnection: no cached connection for ${endpoint}. Creating a new one.`);
+            connectionPromise = this._createConnection(endpoint);
+            this._connections.set(endpoint, connectionPromise);
+
+            // If the connection fails, remove the rejected promise from the cache
+            // to allow future retries.
+            connectionPromise.catch((err) => {
+                debug(`_withConnection: connection to ${endpoint} failed. Evicting from cache. Error: ${err.message}`);
+                if (this._connections.get(endpoint) === connectionPromise) {
+                    this._connections.delete(endpoint);
+                }
+            });
+        } else {
+            debug(`_withConnection: using cached connection promise for ${endpoint}`);
+        }
+
+        const connection = await connectionPromise;
+        return next(connection);
     }
 
     private async _withSession<T>(form: OPCUAForm, next: (session: ClientSession) => Promise<T>): Promise<T> {
         return this._withConnection<T>(form, async (c: OPCUAConnection) => {
             return next(c.session);
+        });
+    }
+
+    private async _getNamespaceArray(form: OPCUAForm): Promise<string[]> {
+        return this._withConnection(form, async (c: OPCUAConnection) => {
+            c.namespaceArray ??= await readNamespaceArray(c.session);
+            return c.namespaceArray;
         });
     }
 
@@ -221,13 +262,18 @@ export class OPCUAProtocolClient implements ProtocolClient {
         });
     }
 
+    private async _resolveNodeId3(form: OPCUAForm, nodeId: NodeIdLike): Promise<NodeId> {
+        const namespaceArray = await this._getNamespaceArray(form);
+        return resolveNodeId(nodeId, { namespaceArray });
+    }
+
     private async _resolveNodeId2(form: OPCUAForm, fNodeId: NodeIdLike | NodeByBrowsePath): Promise<NodeId> {
         if (fNodeId instanceof NodeId) {
             return fNodeId;
         } else if ((<NodeByBrowsePath>fNodeId).root != null) {
             const f = <NodeByBrowsePath>fNodeId;
             const r: NodeIdLike = f.root;
-            const rootNodeId = resolveNodeId(r);
+            const rootNodeId = await this._resolveNodeId3(form, r);
             const nodeId = this._withSession<NodeId>(form, async (session) => {
                 const path = makeBrowsePath(rootNodeId, f.path);
                 const result = await session.translateBrowsePath(path);
@@ -242,48 +288,64 @@ export class OPCUAProtocolClient implements ProtocolClient {
             });
             return nodeId;
         } else {
-            return resolveNodeId(fNodeId as NodeIdLike);
+            return await this._resolveNodeId3(form, fNodeId as NodeIdLike);
         }
     }
 
-    private async _resolveNodeId(form: OPCUAForm): Promise<NodeId> {
-        const fNodeId = form["opcua:nodeId"];
-        if (fNodeId == null) {
-            debug(`resolveNodeId: form = ${form}`);
-            throw new Error("form must expose a 'opcua:nodeId'");
+    static getNodeId(form: OPCUAForm): NodeIdLike | NodeByBrowsePath {
+        let fNodeId;
+        if (form.href != null && form.href !== "" && form.href !== "/") {
+            // parse node id from href
+            // Note: href needs to be absolute
+            const url = new URL(form.href);
+            if (url != null && url.search != null && url.search.startsWith("?")) {
+                const searchParams = new URLSearchParams(url.search.substring(1));
+                fNodeId = searchParams.get("id");
+            }
         }
+        if (fNodeId == null) {
+            // fallback to *old* way
+            fNodeId = form["opcua:nodeId"];
+            if (fNodeId == null) {
+                debug(`resolveNodeId: form = ${form}`);
+                throw new Error("form must expose nodeId via href or 'opcua:nodeId'");
+            }
+        }
+        return fNodeId;
+    }
+
+    private async _resolveNodeId(form: OPCUAForm): Promise<NodeId> {
+        const fNodeId = OPCUAProtocolClient.getNodeId(form);
         return this._resolveNodeId2(form, fNodeId);
     }
 
     /** extract the dataType of a variable */
     private async _predictDataType(form: OPCUAForm): Promise<DataType> {
-        const fNodeId = form["opcua:nodeId"];
-        if (fNodeId == null) {
-            debug(`resolveNodeId: form = ${form}`);
-            throw new Error("form must expose a 'opcua:nodeId'");
-        }
-        const nodeId = await this._resolveNodeId2(form, fNodeId);
-        return await this._withSession<DataType>(form, async (session: IBasicSession) => {
-            const dataTypeOrNull = await promisify(getBuiltInDataType)(session, nodeId);
-            if (dataTypeOrNull !== null) {
-                return dataTypeOrNull as DataType;
+        const nodeId = await this._resolveNodeId(form);
+
+        return await this._withSession<DataType>(form, async (session) => {
+            const dataTypeOrNull = await getBuiltInDataType(session, nodeId);
+            if (dataTypeOrNull !== undefined && dataTypeOrNull !== DataType.Null) {
+                return dataTypeOrNull;
             }
-            throw new Error("cannot predict dataType for nodeId " + nodeId.toString());
+            throw new Error(`cannot predict dataType for nodeId ${nodeId.toString()}`);
         });
     }
 
-    private async _resolveMethodNodeId(form: OPCUAFormInvoke): Promise<NodeId> {
+    private async _resolveMethodNodeId(form: OPCUAForm): Promise<NodeId> {
         //  const objectNode = this._resolveNodeId(form);
         const fNodeId = form["opcua:method"];
         if (fNodeId == null) {
             debug(`resolveNodeId: form = ${form}`);
-            throw new Error("form must expose a 'opcua:nodeId'");
+            throw new Error("form must expose a 'opcua:method'");
         }
-        return this._resolveNodeId2(form, fNodeId);
+        return this._resolveNodeId2(form, fNodeId as NodeIdLike | NodeByBrowsePath);
     }
 
     public async readResource(form: OPCUAForm): Promise<Content> {
         debug(`readResource: reading ${form}`);
+        // refuses any contentType other than application/opcua+uabinary, before the Read
+        resolveContentFormat(form.contentType);
 
         const content = await this._withSession(form, async (session) => {
             const nodeId = await this._resolveNodeId(form);
@@ -291,13 +353,14 @@ export class OPCUAProtocolClient implements ProtocolClient {
                 nodeId,
                 attributeId: AttributeIds.Value,
             });
-            return this._dataValueToContent(form, dataValue);
+            return this._dataValueToContent(form, dataValue, session);
         });
         debug(`readResource: contentType ${content.type}`);
         return content;
     }
 
     public async writeResource(form: OPCUAForm, content: Content): Promise<void> {
+        resolveContentFormat(content.type ?? form.contentType);
         const statusCode = await this._withSession(form, async (session) => {
             const nodeId = await this._resolveNodeId(form);
             const dataValue = await this._contentToDataValue(form, content);
@@ -310,11 +373,16 @@ export class OPCUAProtocolClient implements ProtocolClient {
         });
         debug(`writeResource: statusCode ${statusCode}`);
         if (statusCode !== StatusCodes.Good && !isGoodish2(statusCode, { treatUncertainAsBad: false })) {
-            throw new Error("Error in OPCUA Write : " + statusCode.toString());
+            throw new Error(`Error in OPCUA Write : ${statusCode.toString()}`);
         }
     }
 
-    public async invokeResource(form: OPCUAFormInvoke, content: Content): Promise<Content> {
+    public async invokeResource(form: OPCUAForm, content: Content): Promise<Content> {
+        // before the Call: the method must not run when its output cannot be returned
+        resolveContentFormat(form.contentType);
+        if (content?.type !== undefined) {
+            resolveContentFormat(content.type);
+        }
         return await this._withSession(form, async (session) => {
             const objectId = await this._resolveNodeId(form);
             const methodId = await this._resolveMethodNodeId(form);
@@ -330,13 +398,13 @@ export class OPCUAProtocolClient implements ProtocolClient {
             });
             // Shall we throw an exception if call failed ?
             if (callResult.statusCode !== StatusCodes.Good) {
-                throw new Error("Error in Calling OPCUA Method : " + callResult.statusCode.toString());
+                throw new Error(`Error in Calling OPCUA Method : ${callResult.statusCode.toString()}`);
             }
             const output = await this._resolveOutputArguments(
-                session,
                 form,
                 argumentDefinition,
-                callResult.outputArguments ?? []
+                callResult.outputArguments ?? [],
+                session
             );
             return output;
         });
@@ -348,7 +416,13 @@ export class OPCUAProtocolClient implements ProtocolClient {
         error?: (error: Error) => void,
         complete?: () => void
     ): Promise<Subscription> {
-        debug(`subscribeResource: form ${form["opcua:nodeId"]}`);
+        debug(`subscribeResource: form ${OPCUAProtocolClient.getNodeId(form)}`);
+        try {
+            // before the monitored item is created: every notification would fail
+            resolveContentFormat(form.contentType);
+        } catch (err) {
+            return Promise.reject(err);
+        }
 
         return this._withSubscription<Subscription>(form, async (session, subscription) => {
             const nodeId = await this._resolveNodeId(form);
@@ -391,12 +465,12 @@ export class OPCUAProtocolClient implements ProtocolClient {
             this._monitoredItems.set(key, m);
             monitoredItem.on("changed", async (dataValue: DataValue) => {
                 try {
-                    const content = await this._dataValueToContent(form, dataValue);
+                    const content = await this._dataValueToContent(form, dataValue, session);
                     m.handlers.forEach((n) => n(content));
                 } catch (err) {
                     debug(`${nodeId}: ${dataValue}`);
                     if (error) {
-                        error(new Error(JSON.stringify(err)));
+                        error(err instanceof Error ? err : new Error(String(err)));
                     }
                 }
                 if (complete) {
@@ -405,7 +479,7 @@ export class OPCUAProtocolClient implements ProtocolClient {
                 }
             });
             monitoredItem.once("err", (err) => {
-                error && error(err as Error);
+                error?.(err as Error);
             });
             return new Subscription(async () => {
                 await this._unmonitor(nodeId);
@@ -423,8 +497,8 @@ export class OPCUAProtocolClient implements ProtocolClient {
     }
 
     async unlinkResource(form: OPCUAForm): Promise<void> {
-        debug(`unlinkResource: form ${form["opcua:nodeId"]}`);
-        this._withSubscription<void>(form, async (session, subscription) => {
+        debug(`unlinkResource: form ${OPCUAProtocolClient.getNodeId(form)}`);
+        await this._withSubscription<void>(form, async (session, subscription) => {
             const nodeId = await this._resolveNodeId(form);
             await this._unmonitor(nodeId);
         });
@@ -444,16 +518,90 @@ export class OPCUAProtocolClient implements ProtocolClient {
 
     async stop(): Promise<void> {
         debug("stop");
-        for (const c of this._connections.values()) {
-            await c.subscription.terminate();
-            await c.session.close();
-            await c.client.disconnect();
+        // Wait for all connection promises to resolve before trying to close them.
+        const connections = await Promise.all(this._connections.values());
+        for (const connection of connections) {
+            try {
+                await connection.subscription.terminate();
+                await connection.session.close();
+                await connection.client.disconnect();
+            } catch (err) {
+                debug(`Error while stopping a connection: ${(err as Error).message}`);
+            }
         }
+        this._connections.clear();
+        this._contextKeys.forEach((session) => unregisterConnectionContext(session));
+        this._contextKeys.clear();
+        await CertificateManagerSingleton.releaseCertificateManager();
     }
 
-    setSecurity(metadata: SecurityScheme[], credentials?: unknown): boolean {
+    #setChannelSecurity(security: OPCUAChannelSecurityScheme): boolean {
+        const { messageSecurityMode, securityPolicy } = resolveChannelSecurity(security);
+        this._securityMode = messageSecurityMode;
+        this._securityPolicy = securityPolicy;
+        this._useAutoChannel = false;
         return true;
-        // throw new Error("Method not implemented.");
+    }
+
+    #setAuthentication(security: OPCUACAuthenticationScheme, credentials?: unknown): boolean {
+        this._userIdentity = resolvedUserIdentity(security, credentials);
+        return true;
+    }
+
+    setSecurity(securitySchemes: SecurityScheme[], credentials?: unknown): boolean {
+        for (const securityScheme of securitySchemes) {
+            let success = true;
+            switch (securityScheme.scheme) {
+                case "auto": {
+                    //
+                    // Security scheme = auto instruct the client to automatically
+                    // determine the most secure channel to use based on server Endpoints.
+                    //
+                    this._useAutoChannel = true;
+                    // Invalid + _useAutoChannel=true indicates that the
+                    // Channel Security Settings need to be resolved at runtime
+                    // based on server Endpoints.
+                    this._securityMode = MessageSecurityMode.Invalid;
+                    this._securityPolicy = SecurityPolicy.None;
+                    success = true;
+                    break;
+                }
+                case "uav:channelsec":
+                    success = this.#setChannelSecurity(securityScheme as OPCUAChannelSecurityScheme);
+                    break;
+                case "uav:authentication":
+                    success = this.#setAuthentication(securityScheme as OPCUACAuthenticationScheme, credentials);
+                    break;
+                case "combo": {
+                    const combo = securityScheme as AllOfSecurityScheme | OneOfSecurityScheme;
+                    if (combo.allOf !== undefined) {
+                        success = this.setSecurity(combo.allOf, credentials);
+                    } else if (combo.oneOf !== undefined) {
+                        // pick the first one for now
+                        // later we might use credentials to select the most appropriate one
+                        success = this.setSecurity([combo.oneOf[0]], credentials);
+                    } else {
+                        success = false;
+                    }
+                    break;
+                }
+                default: {
+                    // A scheme in our own namespace that we cannot honour is an error: ignoring it
+                    // would connect with the insecure defaults while reporting success. This also
+                    // covers the pre-OPC-10101 names, such as "uav:channel-security". (#1401)
+                    if (securityScheme.scheme?.startsWith("uav:")) {
+                        throw new Error(
+                            `Unsupported OPC UA security scheme '${securityScheme.scheme}'. ` +
+                                `Supported schemes are 'uav:channelsec' and 'uav:authentication'.`
+                        );
+                    }
+                    // not for us , ignored
+                    break;
+                }
+            }
+            if (!success) return false;
+        }
+        return true;
     }
 
     private _monitoredItems: Map<
@@ -465,94 +613,53 @@ export class OPCUAProtocolClient implements ProtocolClient {
     > = new Map();
 
     ///
-    private async _dataValueToContent(form: OPCUAForm, dataValue: DataValue): Promise<Content> {
-        const contentType = form.contentType ?? "application/json";
+    private async _dataValueToContent(form: OPCUAForm, dataValue: DataValue, session: ClientSession): Promise<Content> {
+        // refuses any contentType other than application/opcua+uabinary
+        const format = resolveContentFormat(form.contentType);
+        const namespaceArray = await this._getNamespaceArray(form);
+        const { body } = encodeDataValue(format, dataValue, `form '${form.href}'`, namespaceArray);
+        const contentType = await this._contentType(form, session, [dataValue.value]);
+        return new Content(contentType, Readable.from(body));
+    }
 
-        // QUESTION: how can we extend the default contentSerDes.valueToContent for application/json,
-        const contentSerDes = ContentSerdes.get();
-        if (contentType === "application/json") {
-            const variantInJson = opcuaJsonEncodeVariant(dataValue.value, false);
-            const content = contentSerDes.valueToContent(variantInJson, schemaDataValue, contentType);
-            return content;
+    /** the sessions whose context the codecs can look up, released on stop() */
+    private _contextKeys = new Set<ClientSession>();
+
+    /**
+     * The Content type of a payload. The codec decodes OPC UA in core, where there is no session,
+     * so the Content type names the session's context (`;uaconn=`): its namespace
+     * table, and its structure definitions when the payload holds a structure. These parameters
+     * never reach the form.
+     */
+    private async _contentType(
+        form: OPCUAForm,
+        session: ClientSession,
+        variants: Variant[],
+        parameters: string[] = []
+    ): Promise<string> {
+        const contentType = [form.contentType ?? OPCUA_UABINARY, ...parameters];
+        const context: ConnectionContext = { namespaceArray: await this._getNamespaceArray(form) };
+        if (variants.some((v) => holdsStructure(v))) {
+            try {
+                context.dataTypeManager = await getExtraDataTypeManager(session);
+            } catch (err) {
+                // the structure stays opaque
+                debug(`_contentType: no structure definitions: ${(err as Error).message}`);
+            }
         }
-        const content = contentSerDes.valueToContent(dataValue, schemaDataValue, contentType);
-        return content;
+        this._contextKeys.add(session);
+        contentType.push(`uaconn=${registerConnectionContext(session, context)}`);
+        return contentType.join(";");
     }
 
     private async _contentToDataValue(form: OPCUAForm, content: Content): Promise<DataValue> {
-        const content2: { type: string; body: Buffer } = {
-            ...content,
-            body: await content.toBuffer(),
-        };
-
-        const contentSerDes = ContentSerdes.get();
-
-        const contentType = content2.type ? content2.type.split(";")[0] : "application/json";
-
-        switch (contentType) {
-            case "application/json": {
-                const dataType = await this._predictDataType(form);
-                const value = contentSerDes.contentToValue(content2, schemaDataValue);
-                return new DataValue({ value: { dataType, value } });
-            }
-            case "application/opcua+json": {
-                const fullContentType = content2.type + ";to=DataValue";
-                const content3 = {
-                    type: fullContentType,
-                    body: content2.body,
-                };
-                const dataValue = contentSerDes.contentToValue(content3, schemaDataValue) as DataValue;
-                if (!(dataValue instanceof DataValue)) {
-                    contentSerDes.contentToValue(content2, schemaDataValue) as DataValue;
-                    throw new Error("Internal Error, expecting a DataValue here ");
-                }
-                debug(`_contentToDataValue: write ${form}`);
-                debug(
-                    `_contentToDataValue: content ${{
-                        ...content2,
-                        body: content2.body.toString("ascii"),
-                    }}`
-                );
-
-                return dataValue;
-            }
-            default: {
-                throw new Error("Unsupported content type here : " + contentType);
-            }
-        }
-    }
-
-    private async _contentToVariant(
-        contentType: undefined | string,
-        body: Buffer,
-        dataType: DataType
-    ): Promise<Variant> {
-        const contentSerDes = ContentSerdes.get();
-
-        contentType = contentType?.split(";")[0] ?? "application/json";
-
-        switch (contentType) {
-            case "application/json": {
-                const value = contentSerDes.contentToValue({ type: contentType, body }, schemaDataValue);
-                return new Variant({ dataType, value });
-            }
-            case "application/opcua+json": {
-                contentType += ";type=Variant;to=DataValue";
-                const content2 = { type: contentType, body };
-                const dataValue = contentSerDes.contentToValue(content2, schemaDataValue) as DataValue;
-                if (!(dataValue instanceof DataValue)) {
-                    throw new Error("Internal Error, expecting a DataValue here ");
-                }
-                const variant = dataValue.value;
-                if (variant.dataType !== dataType) {
-                    debug(`Unexpected dataType ${variant.dataType}`);
-                }
-                return variant;
-            }
-            default: {
-                throw new Error("Unsupported content type here : " + contentType);
-            }
-        }
+        const body = await content.toBuffer();
+        // Same binding-scoped negotiation as the read path, so write and read agree
+        // on what a given contentType means.
+        const format = resolveContentFormat(content.type ?? form.contentType);
+        const dataType = await this._predictDataType(form);
+        const namespaceArray = await this._getNamespaceArray(form);
+        return decodeToDataValue(format, body, dataType, `form '${form.href}'`, namespaceArray);
     }
 
     private async _findBasicDataType(session: IBasicSession, dataType: NodeId): Promise<DataType | undefined> {
@@ -561,70 +668,108 @@ export class OPCUAProtocolClient implements ProtocolClient {
 
     private async _resolveInputArguments(
         session: IBasicSession,
-        form: OPCUAFormInvoke,
+        form: OPCUAForm,
         content: Content | undefined | null,
         argumentDefinition: ArgumentDefinition
     ): Promise<VariantOptions[]> {
         if (content?.body == null) {
             return [];
         }
-        const content2 = { ...content, body: await content.toBuffer() };
-        const bodyInput = JSON.parse(content2.body.toString());
-
+        const body = await content.toBuffer();
         const inputArguments = (argumentDefinition.inputArguments ?? []) as unknown as Argument[];
+        // refuses any contentType other than application/opcua+uabinary
+        const { view } = resolveContentFormat(content.type ?? form.contentType);
+        return this._resolveUABinaryInputArguments(session, form, body, inputArguments, view);
+    }
 
-        const variants: VariantLike[] = [];
-        for (let index = 0; index < inputArguments.length; index++) {
-            const argument = inputArguments[index];
-
-            const { name, dataType, /* description, */ arrayDimensions, valueRank } = argument;
-
-            if (bodyInput[name ?? "null"] === undefined) {
-                throw new Error("missing value in bodyInput for argument " + name);
+    /**
+     * `application/opcua+uabinary` action input. Given by value, the codec hands the input
+     * object over as JSON, one entry per argument: a bare value in the Value view, an OPC UA
+     * Variant with type=Variant or type=DataValue. Given as bytes, it is a DataValue
+     * holding `KeyValuePair[]`. Either way each argument is converted to its
+     * DataType, in the method's order; a structure argument is refused for now (issue #1583).
+     */
+    private async _resolveUABinaryInputArguments(
+        session: IBasicSession,
+        form: OPCUAForm,
+        body: Buffer,
+        inputArguments: Argument[],
+        view: OPCUAView
+    ): Promise<VariantOptions[]> {
+        // an argument is a Variant: with type=Variant or type=DataValue, each one is given as an
+        // OPC UA Variant ({ UaType, Value }), and converted to the argument's DataType
+        const argumentFormat = viewFormat(view === "value" ? "value" : "variant");
+        const namespaceArray = await this._getNamespaceArray(form);
+        let given: (name: string, dataType: DataType, hint: string) => Variant | undefined;
+        if (parseJsonPayload(body) === undefined) {
+            const args = variantToArguments(decodeUABinaryDataValue(body).value);
+            if (args === undefined) {
+                throw new Error(
+                    `binding-opcua: the input of '${form.href}' with contentType '${OPCUA_UABINARY}' must be ` +
+                        `a DataValue holding KeyValuePair[], one per argument.`
+                );
             }
+            given = (name, dataType, hint) => {
+                const variant = args.get(name);
+                return variant === undefined ? undefined : convertVariant(variant, dataType, hint);
+            };
+        } else {
+            const bodyInput = JSON.parse(body.toString("utf-8"));
+            given = (name, dataType, hint) => {
+                if (bodyInput?.[name] === undefined) {
+                    return undefined;
+                }
+                const json = Buffer.from(JSON.stringify(bodyInput[name]));
+                const variant = decodeToDataValue(argumentFormat, json, dataType, hint, namespaceArray).value;
+                return convertVariant(variant, dataType, hint);
+            };
+        }
+
+        const variants: VariantOptions[] = [];
+        for (const { name, dataType, arrayDimensions, valueRank } of inputArguments) {
             const basicDataType = await this._findBasicDataType(session, dataType);
             if (basicDataType === undefined) {
-                throw new Error("basicDataType is undefined for dataType " + dataType);
+                throw new Error(`basicDataType is undefined for dataType ${dataType}`);
             }
-
-            const arrayType: VariantArrayType =
+            const hint = `argument '${name}' of '${form.href}'`;
+            refuseStructure(basicDataType, hint);
+            const variant = given(name ?? "null", basicDataType, hint);
+            if (variant === undefined) {
+                throw new Error(`missing value in bodyInput for argument ${name}`);
+            }
+            const arrayType =
                 valueRank === -1
                     ? VariantArrayType.Scalar
                     : valueRank === 1
-                    ? VariantArrayType.Array
-                    : VariantArrayType.Matrix;
-
-            const n = (a: unknown) => Buffer.from(JSON.stringify(a));
-            const v = await this._contentToVariant(content2.type, n(bodyInput[name ?? "null"]), basicDataType);
-
+                      ? VariantArrayType.Array
+                      : VariantArrayType.Matrix;
             variants.push({
-                dataType: basicDataType,
+                // an abstract DataType (BaseDataType, Number…) takes the type of the value given
+                dataType: basicDataType === DataType.Variant ? variant.dataType : basicDataType,
                 arrayType,
                 dimensions: arrayType === VariantArrayType.Matrix ? arrayDimensions : undefined,
-                value: v.value,
+                value: variant.value,
             });
         }
         return variants;
     }
 
     private async _resolveOutputArguments(
-        session: IBasicSession,
-        form: OPCUAFormInvoke,
+        form: OPCUAForm,
         argumentDefinition: ArgumentDefinition,
-        outputVariants: Variant[]
+        outputVariants: Variant[],
+        session: ClientSession
     ): Promise<Content> {
         const outputArguments = (argumentDefinition.outputArguments ?? []) as unknown as Argument[];
+        // refuses any contentType other than application/opcua+uabinary
+        resolveContentFormat(form.contentType);
 
-        const contentType = form.contentType ?? "application/json";
-
-        const body: Record<string, unknown> = {};
-        for (let index = 0; index < outputArguments.length; index++) {
-            const argument = outputArguments[index];
-            const { name } = argument;
-            const element = _variantToJSON(outputVariants[index], contentType);
-            body[name ?? "null"] = element;
-        }
-
-        return new Content("application/json", Readable.from(JSON.stringify(body)));
+        // a DataValue holding KeyValuePair[], so that every payload is a DataValue and the
+        // argument names are kept
+        const value = argumentsToVariant(
+            outputArguments.map((argument, index) => [argument.name ?? "null", outputVariants[index]])
+        );
+        const contentType = await this._contentType(form, session, outputVariants, ["uapart=arguments"]);
+        return new Content(contentType, Readable.from(encodeUABinaryDataValue(new DataValue({ value }))));
     }
 }

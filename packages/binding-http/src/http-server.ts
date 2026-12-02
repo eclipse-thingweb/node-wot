@@ -22,18 +22,18 @@ import * as http from "http";
 import * as https from "https";
 import bauth from "basic-auth";
 
-import * as TD from "@node-wot/td-tools";
 import Servient, {
     ProtocolServer,
     ContentSerdes,
     Helpers,
     ExposedThing,
     ProtocolHelpers,
+    Form,
+    OAuth2SecurityScheme,
     createLoggers,
 } from "@node-wot/core";
 import { HttpConfig, HttpForm, OAuth2ServerConfig } from "./http";
 import createValidator, { Validator } from "./oauth-token-validation";
-import { OAuth2SecurityScheme } from "@node-wot/td-tools";
 import slugify from "slugify";
 import { ActionElement, EventElement, PropertyElement } from "wot-thing-description-types";
 import { MiddlewareRequestHandler } from "./http-server-middleware";
@@ -64,6 +64,7 @@ export default class HttpServer implements ProtocolServer {
     private readonly address?: string;
     private readonly baseUri?: string;
     private readonly urlRewrite?: Record<string, string>;
+    private readonly devFriendlyUri: boolean;
     private readonly supportedSecuritySchemes: string[] = ["nosec"];
     private readonly validOAuthClients: RegExp = /.*/g;
     private readonly server: http.Server | https.Server;
@@ -83,6 +84,7 @@ export default class HttpServer implements ProtocolServer {
         this.baseUri = config.baseUri;
         this.urlRewrite = config.urlRewrite;
         this.middleware = config.middleware;
+        this.devFriendlyUri = config.devFriendlyUri ?? true;
 
         const router = Router({
             ignoreTrailingSlash: true,
@@ -267,35 +269,55 @@ export default class HttpServer implements ProtocolServer {
     }
 
     public async expose(thing: ExposedThing, tdTemplate: WoT.ExposedThingInit = {}): Promise<void> {
-        let urlPath = slugify(thing.title, { lower: true });
-
-        if (this.things.has(urlPath)) {
-            urlPath = Helpers.generateUniqueName(urlPath);
-        }
-
         if (this.getPort() !== -1) {
-            debug(`HttpServer on port ${this.getPort()} exposes '${thing.title}' as unique '/${urlPath}'`);
-            this.things.set(urlPath, thing);
+            const paths: string[] = [];
+            // If not id is given we create the path using the title even if devFriendlyUri is false.
+            // in Thing Description 1.1 id is optional
+            if (this.devFriendlyUri || thing.id == null) {
+                let urlPath = slugify(thing.title, { lower: true });
+
+                // avoid URL clashes
+                if (this.things.has(urlPath)) {
+                    let uniqueUrlPath;
+                    let nameClashCnt = 2;
+                    do {
+                        uniqueUrlPath = urlPath + "_" + nameClashCnt++;
+                    } while (this.things.has(uniqueUrlPath));
+                    urlPath = uniqueUrlPath;
+                }
+                this.things.set(urlPath, thing);
+                paths.push(urlPath);
+                debug("HttpServer on port %d exposes %s as unique '/%s'", this.getPort(), thing.name, urlPath);
+            }
+
+            if (thing.id != null) {
+                this.things.set(thing.id, thing);
+                paths.push(thing.id);
+                debug("HttpServer on port %d exposes %s as unique '/%s'", this.getPort(), thing.name, thing.id);
+            }
+
+            if (this.scheme === "http" && Object.keys(thing.securityDefinitions).length !== 0) {
+                warn(`HTTP Server will attempt to use your security schemes even if you are not using HTTPS.`);
+            }
+
+            this.fillSecurityScheme(thing);
 
             if (this.baseUri !== undefined) {
-                const base: string = this.baseUri.concat("/", encodeURIComponent(urlPath));
-                info("HttpServer TD hrefs using baseUri " + this.baseUri);
-                this.addEndpoint(thing, tdTemplate, base);
+                for (const path of paths) {
+                    info("HttpServer TD hrefs using baseUri %s and path %s", this.baseUri, path);
+                    const base: string = this.baseUri.concat("/", encodeURIComponent(path));
+                    this.addEndpoint(thing, tdTemplate, base);
+                }
             } else {
                 // fill in binding data
                 for (const address of Helpers.getAddresses()) {
-                    const base: string =
-                        this.scheme + "://" + address + ":" + this.getPort() + "/" + encodeURIComponent(urlPath);
-
-                    this.addEndpoint(thing, tdTemplate, base);
-                    // media types
-                } // addresses
-
-                if (this.scheme === "http" && Object.keys(thing.securityDefinitions).length !== 0) {
-                    warn(`HTTP Server will attempt to use your security schemes even if you are not using HTTPS.`);
+                    for (const path of paths) {
+                        const base: string =
+                            this.scheme + "://" + address + ":" + this.getPort() + "/" + encodeURIComponent(path);
+                        info("HttpServer TD hrefs using address %s and path %s", address, path);
+                        this.addEndpoint(thing, tdTemplate, base);
+                    }
                 }
-
-                this.fillSecurityScheme(thing);
             }
         }
     }
@@ -306,6 +328,7 @@ export default class HttpServer implements ProtocolServer {
         for (const [name, thing] of this.things.entries()) {
             if (thing.id === thingId) {
                 this.things.delete(name);
+                this.things.delete(thingId);
                 info(`HttpServer successfully destroyed '${thing.title}'`);
 
                 return true;
@@ -316,12 +339,12 @@ export default class HttpServer implements ProtocolServer {
         return false;
     }
 
-    private addUrlRewriteEndpoints(form: TD.Form, forms: Array<TD.Form>): void {
+    private addUrlRewriteEndpoints(form: Form, forms: Array<Form>): void {
         if (this.urlRewrite != null) {
             for (const [inUri, toUri] of Object.entries(this.urlRewrite)) {
                 const endsWithToUri: boolean = form.href.endsWith(toUri);
                 if (endsWithToUri) {
-                    const form2 = structuredClone(form);
+                    const form2 = Helpers.structuredClone(form);
                     form2.href = form2.href.substring(0, form.href.lastIndexOf(toUri)) + inUri;
                     forms.push(form2);
                     debug(`HttpServer on port ${this.getPort()} assigns urlRewrite '${form2.href}' for '${form.href}'`);
@@ -351,7 +374,7 @@ export default class HttpServer implements ProtocolServer {
 
             if (properties.length > 0) {
                 const href = base + "/" + this.PROPERTY_DIR;
-                const form = new TD.Form(href, type);
+                const form = new Form(href, type);
                 if (allReadOnly && !allWriteOnly) {
                     form.op = ["readallproperties", "readmultipleproperties"];
                 } else if (allWriteOnly && !allReadOnly) {
@@ -364,9 +387,7 @@ export default class HttpServer implements ProtocolServer {
                         "writemultipleproperties",
                     ];
                 }
-                if (thing.forms == null) {
-                    thing.forms = [];
-                }
+                thing.forms ??= [];
                 thing.forms.push(form);
                 this.addUrlRewriteEndpoints(form, thing.forms);
             }
@@ -378,7 +399,7 @@ export default class HttpServer implements ProtocolServer {
                     thing.uriVariables
                 );
                 const href = base + "/" + this.PROPERTY_DIR + "/" + propertyNamePattern;
-                const form = new TD.Form(href, type);
+                const form = new Form(href, type);
                 ProtocolHelpers.updatePropertyFormWithTemplate(
                     form,
                     (tdTemplate.properties?.[propertyName] ?? {}) as PropertyElement
@@ -413,7 +434,7 @@ export default class HttpServer implements ProtocolServer {
                         encodeURIComponent(propertyName) +
                         "/" +
                         this.OBSERVABLE_DIR;
-                    const form = new TD.Form(href, type);
+                    const form = new Form(href, type);
                     form.op = ["observeproperty", "unobserveproperty"];
                     form.subprotocol = "longpoll";
                     property.forms.push(form);
@@ -431,7 +452,7 @@ export default class HttpServer implements ProtocolServer {
                     thing.uriVariables
                 );
                 const href = base + "/" + this.ACTION_DIR + "/" + actionNamePattern;
-                const form = new TD.Form(href, type);
+                const form = new Form(href, type);
                 ProtocolHelpers.updateActionFormWithTemplate(
                     form,
                     (tdTemplate.actions?.[actionName] ?? {}) as ActionElement
@@ -452,7 +473,7 @@ export default class HttpServer implements ProtocolServer {
                     thing.uriVariables
                 );
                 const href = base + "/" + this.EVENT_DIR + "/" + eventNamePattern;
-                const form = new TD.Form(href, type);
+                const form = new Form(href, type);
                 ProtocolHelpers.updateEventFormWithTemplate(
                     form,
                     (tdTemplate.events?.[eventName] ?? {}) as EventElement

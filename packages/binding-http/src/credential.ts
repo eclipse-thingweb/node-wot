@@ -15,7 +15,7 @@
 
 import { Token } from "client-oauth2";
 import fetch, { Request } from "node-fetch";
-import { BasicSecurityScheme, APIKeySecurityScheme, BearerSecurityScheme } from "@node-wot/td-tools";
+import { BasicSecurityScheme, APIKeySecurityScheme, BearerSecurityScheme } from "@node-wot/core";
 import * as crypto from "crypto";
 import * as queryString from "query-string";
 import { TuyaCustomBearerSecurityScheme } from "./http";
@@ -166,11 +166,8 @@ export interface TuyaCustomBearerCredentialConfiguration {
 interface TokenResponse {
     success?: boolean;
     result?: {
-        // eslint-disable-next-line camelcase
         access_token?: string;
-        // eslint-disable-next-line camelcase
         refresh_token?: string;
-        // eslint-disable-next-line camelcase
         expire_time?: number;
     };
 }

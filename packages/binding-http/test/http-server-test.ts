@@ -80,7 +80,7 @@ class HttpServerTest {
             actions: {},
         });
 
-        let test: DataSchemaValue;
+        const test: DataSchemaValue = "ok";
         testThing.setPropertyReadHandler("testMiddleware", () => Promise.resolve(test));
         testThing.setPropertyReadHandler("testPassthrough", () => Promise.resolve(test));
 
@@ -96,6 +96,7 @@ class HttpServerTest {
 
         resp = await fetch(uri + "properties/testPassthrough");
         expect(resp.status).to.equal(200);
+        expect(await resp.text()).to.equal('"ok"');
 
         return httpServer.stop();
     }
@@ -160,7 +161,7 @@ class HttpServerTest {
         let test: DataSchemaValue;
         testThing.setPropertyReadHandler("test", (_) => Promise.resolve(test));
         testThing.setPropertyWriteHandler("test", async (value) => {
-            test = await value.value();
+            test = Buffer.from(await value.arrayBuffer()).toString("utf-8");
         });
 
         testThing.setActionHandler("try", async (input: WoT.InteractionOutput) => {
@@ -407,7 +408,6 @@ class HttpServerTest {
 
         await httpServer.start(new Servient());
         expect(httpServer.getPort()).to.eq(port); // port test
-        // eslint-disable-next-line dot-notation
         expect(httpServer["supportedSecuritySchemes"][0]).to.eq("nosec");
         await httpServer.stop();
     }
@@ -436,6 +436,21 @@ class HttpServerTest {
         await httpServer.stop();
 
         expect(testThing.securityDefinitions.bearer).not.eql(undefined);
+    }
+
+    @test async "should fill default security scheme even with baseURI defined"() {
+        const httpServer = new HttpServer({
+            port: port2,
+            baseUri: "https://example.com",
+        });
+        await httpServer.start(new Servient());
+        const testThing = new ExposedThing(new Servient());
+        testThing.title = "Test";
+        httpServer.expose(testThing);
+        await httpServer.stop();
+
+        expect(testThing.securityDefinitions.nosec).to.not.eql(undefined);
+        expect(testThing.securityDefinitions.nosec.scheme).to.be.eql("nosec");
     }
 
     @test async "should not accept an unsupported scheme"() {
@@ -571,7 +586,7 @@ class HttpServerTest {
                 },
             },
         });
-        let test: DataSchemaValue;
+        const test: DataSchemaValue = null;
         testThing.setPropertyReadHandler("test", async (options) => {
             expect(options?.uriVariables).to.deep.equal({ id: "testId", globalVarTest: "test1" });
             return test;
@@ -587,7 +602,7 @@ class HttpServerTest {
         const resp = await (
             await fetch(uri + "properties/test?id=testId&globalVarTest=test1", { method: "GET" })
         ).text();
-        expect(resp).to.equal("");
+        expect(resp).to.equal("null");
 
         return httpServer.stop();
     }
@@ -1002,6 +1017,55 @@ class HttpServerTest {
         expect(td).to.have.property("forms").to.be.an("array");
         expect(JSON.stringify(td.forms)).to.deep.contain.oneOf(["readallproperties", "readmultipleproperties"]);
         expect(JSON.stringify(td.forms)).to.deep.contain.oneOf(["writeallproperties", "writemultipleproperties"]);
+
+        return httpServer.stop();
+    }
+
+    @test async "should expose Thing with id and title and be reachable from both"() {
+        const httpServer = new HttpServer({ port: 0 });
+
+        await httpServer.start(new Servient());
+
+        const testThing = new ExposedThing(new Servient(), {
+            title: "TestThing",
+            id: "urn:dev:wot:test-thing-1234",
+            properties: {
+                test: {
+                    type: "string",
+                    forms: [],
+                },
+            },
+            actions: {
+                test: {
+                    output: { type: "string" },
+                    forms: [],
+                },
+            },
+        });
+
+        await httpServer.expose(testThing);
+
+        const uriByTitle = `http://localhost:${httpServer.getPort()}/testthing`;
+        const uriById = `http://localhost:${httpServer.getPort()}/urn:dev:wot:test-thing-1234`;
+
+        let resp;
+        resp = await (await fetch(uriByTitle)).json();
+        expect(resp.title).to.be.eq("TestThing");
+        expect(resp.properties.test.forms.some((form: { href: string }) => form.href.includes("testthing"))).to.be.true;
+        expect(resp.actions.test.forms.some((form: { href: string }) => form.href.includes("testthing"))).to.be.true;
+
+        resp = await (await fetch(uriById)).json();
+        expect(resp.id).to.be.eq("urn:dev:wot:test-thing-1234");
+        expect(
+            resp.properties.test.forms.some((form: { href: string }) =>
+                form.href.includes(encodeURIComponent("urn:dev:wot:test-thing-1234"))
+            )
+        ).to.be.true;
+        expect(
+            resp.actions.test.forms.some((form: { href: string }) =>
+                form.href.includes(encodeURIComponent("urn:dev:wot:test-thing-1234"))
+            )
+        ).to.be.true;
 
         return httpServer.stop();
     }

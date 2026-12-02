@@ -15,13 +15,15 @@
 import * as util from "util";
 import * as WoT from "wot-typescript-definitions";
 import { ContentSerdes } from "./content-serdes";
-import { ProtocolHelpers } from "./core";
-import { DataSchemaError, NotSupportedError } from "./errors";
+import { DataSchemaMapping, ProtocolHelpers } from "./core";
+import Helpers from "./helpers";
+import { DataSchemaError, NotReadableError, NotSupportedError } from "./errors";
 import { Content } from "./content";
 import Ajv from "ajv";
+import addFormats from "ajv-formats";
 import { createLoggers } from "./logger";
 
-const { debug } = createLoggers("core", "interaction-output");
+const { debug, warn } = createLoggers("core", "interaction-output");
 
 // Problem: strict mode ajv does not accept unknown keywords in schemas
 // however property affordances could contain all sort of fields
@@ -29,20 +31,25 @@ const { debug } = createLoggers("core", "interaction-output");
 
 // Strict mode has a lot of other checks and it prevents runtime unexpected problems
 // TODO: in the future we should use the strict mode
-const ajv = new Ajv({ strict: false });
+// addUsedSchema may cause memory leak in our use-case / environment (see https://github.com/eclipse-thingweb/node-wot/issues/1062)
+const ajv = new Ajv({ strict: false, addUsedSchema: false });
+addFormats(ajv);
 
 export class InteractionOutput implements WoT.InteractionOutput {
-    private content: Content;
-    private parsedValue: unknown;
-    private buffer?: ArrayBuffer;
-    private _stream?: ReadableStream;
+    #content: Content;
+    #value: unknown;
+    #valueBuffer?: Buffer<ArrayBuffer>;
+    #buffer?: ArrayBuffer;
+    #stream?: ReadableStream;
     dataUsed: boolean;
     form?: WoT.Form;
     schema?: WoT.DataSchema;
 
+    mapping?: DataSchemaMapping;
+
     public get data(): ReadableStream {
-        if (this._stream) {
-            return this._stream;
+        if (this.#stream) {
+            return this.#stream;
         }
 
         if (this.dataUsed) {
@@ -51,69 +58,132 @@ export class InteractionOutput implements WoT.InteractionOutput {
         // Once the stream is created data might be pulled unpredictably
         // therefore we assume that it is going to be used to be safe.
         this.dataUsed = true;
-        return (this._stream = ProtocolHelpers.toWoTStream(this.content.body) as ReadableStream);
+        return (this.#stream = ProtocolHelpers.toWoTStream(this.#content.body) as ReadableStream);
     }
 
-    constructor(content: Content, form?: WoT.Form, schema?: WoT.DataSchema) {
-        this.content = content;
+    constructor(content: Content, form?: WoT.Form, schema?: WoT.DataSchema, mapping?: DataSchemaMapping) {
+        this.#content = content;
         this.form = form;
         this.schema = schema;
+        this.mapping = mapping;
         this.dataUsed = false;
     }
 
     async arrayBuffer(): Promise<ArrayBuffer> {
-        if (this.buffer) {
-            return this.buffer;
+        if (this.#buffer) {
+            return this.#buffer;
         }
 
         if (this.dataUsed) {
             throw new Error("Can't read the stream once it has been already used");
         }
 
-        const data = await this.content.toBuffer();
+        const data = this.#valueBuffer ?? (await this.#content.toBuffer());
         this.dataUsed = true;
-        this.buffer = data;
+        const isPooled = data.buffer.byteLength > data.byteLength;
 
-        return data;
+        if (isPooled) {
+            this.#buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+        } else {
+            this.#buffer = data.buffer;
+        }
+        return this.#buffer;
     }
 
-    async value<T>(): Promise<T> {
+    async value<T extends WoT.DataSchemaValue>(): Promise<T> {
+        // is there any value expected at all?
+        if (this.schema == null) {
+            warn(
+                `No schema defined. Hence undefined is reported for value() function. If you are invoking an action with no output that is on purpose, otherwise consider using arrayBuffer().`
+            );
+            return undefined as unknown as T;
+        }
+
         // the value has been already read?
-        if (this.parsedValue != null) return this.parsedValue as T;
+        if (this.#value !== undefined) {
+            return this.#value as T;
+        }
 
         if (this.dataUsed) {
-            throw new Error("Can't read the stream once it has been already used");
+            throw new NotReadableError("Can't read the stream once it has been already used");
+        }
+
+        if (this.form == null) {
+            throw new NotReadableError("No form defined");
+        }
+
+        if (
+            this.schema.const == null &&
+            this.schema.enum == null &&
+            this.schema.oneOf == null &&
+            this.schema.type == null
+        ) {
+            throw new NotReadableError("No schema type defined");
         }
 
         // is content type valid?
-        if (!this.form || !ContentSerdes.get().isSupported(this.content.type)) {
-            const message = !this.form ? "Missing form" : `Content type ${this.content.type} not supported`;
+        const scheme = ContentSerdes.schemeOf(this.form.href);
+        if (!ContentSerdes.get().isSupported(this.#content.type, scheme)) {
+            const message = `Content type ${this.#content.type} not supported`;
             throw new NotSupportedError(message);
         }
 
         // read fully the stream
-        const data = await this.content.toBuffer();
+        const bytes = await this.#content.toBuffer();
         this.dataUsed = true;
-        this.buffer = data;
+        this.#valueBuffer = bytes;
 
-        // call the contentToValue
-        // TODO: should be fixed contentToValue MUST define schema as nullable
-        const value = ContentSerdes.get().contentToValue({ type: this.content.type, body: data }, this.schema ?? {});
+        let json = ContentSerdes.get().contentToValue({ type: this.#content.type, body: bytes }, this.schema, scheme);
 
-        // any data (schema)?
-        if (this.schema) {
-            // validate the schema
-            const validate = ajv.compile<T>(this.schema);
-
-            if (!validate(value)) {
-                debug(`schema = ${util.inspect(this.schema, { depth: 10, colors: true })}`);
-                debug(`value: ${value}`);
-                debug(`Errror: ${validate.errors}`);
-                throw new DataSchemaError("Invalid value according to DataSchema", value as WoT.DataSchemaValue);
-            }
+        if (this.mapping !== undefined) {
+            json = Helpers.extractDataFromPath(json, this.mapping["nw:valuePath"]);
         }
 
-        this.parsedValue = value;
-        return this.parsedValue as T;
+        // validate the schema
+        const validate = ajv.compile<T>(this.schema);
+
+        if (!this.ignoreValidation() && !validate(json)) {
+            debug(`schema = ${util.inspect(this.schema, { depth: 10, colors: true })}`);
+            debug(`value: ${json}`);
+            debug(`Error: ${validate.errors}`);
+            throw new DataSchemaError("Invalid value according to DataSchema", json as WoT.DataSchemaValue);
+        }
+
+        this.#value = json;
+        return json as T;
+    }
+
+    protected ignoreValidation(): boolean {
+        return false; // by default set to false
+    }
+}
+
+export class ActionInteractionOutput extends InteractionOutput implements WoT.ActionInteractionOutput {
+    synchronous?: boolean;
+
+    constructor(
+        content: Content,
+        form?: WoT.Form,
+        schema?: WoT.DataSchema,
+        mapping?: DataSchemaMapping,
+        synchronous?: boolean
+    ) {
+        super(content, form, schema, mapping);
+        this.synchronous = synchronous;
+    }
+
+    protected ignoreValidation(): boolean {
+        return this.synchronous === undefined ? true : !this.synchronous; // validate data for synchronous action only
+    }
+
+    async query<T extends WoT.InteractionOutput>(
+        params?: WoT.InteractionInput,
+        options?: WoT.InteractionOptions
+    ): Promise<T> {
+        throw new Error("Not yet implemented");
+    }
+
+    async cancel(params?: WoT.InteractionInput, options?: WoT.InteractionOptions): Promise<void> {
+        throw new Error("Not yet implemented");
     }
 }

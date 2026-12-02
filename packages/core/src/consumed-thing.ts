@@ -15,25 +15,40 @@
 
 import { ConsumedThing as IConsumedThing, InteractionInput, Subscription } from "wot-typescript-definitions";
 
-import * as TD from "@node-wot/td-tools";
+import {
+    Form,
+    Thing,
+    ThingProperty,
+    BaseSchema,
+    ThingInteraction,
+    ThingAction,
+    ThingEvent,
+    SecurityScheme,
+    AllOfSecurityScheme,
+    OneOfSecurityScheme,
+} from "./thing-description";
+
+import { ThingModel } from "wot-thing-model-types";
 
 import Servient from "./servient";
 import Helpers from "./helpers";
 
 import { ProtocolClient } from "./protocol-interfaces";
+import { Content } from "./content";
+import ContentType from "content-type";
 
-import ContentManager from "./content-serdes";
+import ContentManager, { ContentSerdes } from "./content-serdes";
 
-import UriTemplate = require("uritemplate");
-import { InteractionOutput } from "./interaction-output";
+import * as UriTemplate from "uritemplate";
+import { InteractionOutput, ActionInteractionOutput } from "./interaction-output";
 import {
     ActionElement,
+    ComboSecurityScheme,
     EventElement,
     FormElementEvent,
     FormElementProperty,
     PropertyElement,
 } from "wot-thing-description-types";
-import { ThingInteraction } from "@node-wot/td-tools";
 import { createLoggers } from "./logger";
 
 const { debug, warn } = createLoggers("core", "consumed-thing");
@@ -46,42 +61,24 @@ enum Affordance {
 
 export interface ClientAndForm {
     client: ProtocolClient;
-    form?: TD.Form;
+    form?: Form;
 }
 
-class ConsumedThingProperty extends TD.ThingProperty implements TD.ThingProperty, TD.BaseSchema {
-    #name: string;
-    #thing: ConsumedThing;
-
-    constructor(name: string, thing: ConsumedThing) {
+class ConsumedThingProperty extends ThingProperty implements ThingProperty, BaseSchema {
+    constructor() {
         super();
-
-        this.#name = name;
-        this.#thing = thing;
     }
 }
 
-class ConsumedThingAction extends TD.ThingAction implements TD.ThingAction {
-    #name: string;
-    #thing: ConsumedThing;
-
-    constructor(name: string, thing: ConsumedThing) {
+class ConsumedThingAction extends ThingAction implements ThingAction {
+    constructor() {
         super();
-
-        this.#name = name;
-        this.#thing = thing;
     }
 }
 
-class ConsumedThingEvent extends TD.ThingEvent {
-    #name: string;
-    #thing: ConsumedThing;
-
-    constructor(name: string, thing: ConsumedThing) {
+class ConsumedThingEvent extends ThingEvent {
+    constructor() {
         super();
-
-        this.#name = name;
-        this.#thing = thing;
     }
 }
 
@@ -106,9 +103,9 @@ abstract class InternalSubscription implements Subscription {
 function handleUriVariables(
     thing: ConsumedThing,
     ti: ThingInteraction,
-    form: TD.Form,
+    form: Form,
     options?: WoT.InteractionOptions
-): TD.Form {
+): Form {
     const ut = UriTemplate.parse(form.href);
     const uriVariables = Helpers.parseInteractionOptions(thing, ti, options).uriVariables;
     const updatedHref = ut.expand(uriVariables ?? {});
@@ -133,7 +130,7 @@ class InternalPropertySubscription extends InternalSubscription {
         private readonly form: FormElementProperty
     ) {
         super(thing, name, client);
-        const index = this.thing.properties?.[name].forms.indexOf(form as TD.Form);
+        const index = this.thing.properties?.[name].forms.indexOf(form as Form);
         if (index === undefined || index < 0) {
             throw new Error(`Could not find form ${form.href} in property ${name}`);
         }
@@ -142,7 +139,6 @@ class InternalPropertySubscription extends InternalSubscription {
 
     async stop(options?: WoT.InteractionOptions): Promise<void> {
         await this.unobserveProperty(options);
-        // eslint-disable-next-line dot-notation
         this.thing["observedProperties"].delete(this.name);
     }
 
@@ -189,7 +185,7 @@ class InternalPropertySubscription extends InternalSubscription {
      */
     private findFormIndexWithScoring(
         formIndex: number,
-        forms: TD.Form[],
+        forms: Form[],
         operation: "unsubscribeevent" | "unobserveproperty"
     ): number {
         const refForm = forms[formIndex];
@@ -226,7 +222,7 @@ class InternalPropertySubscription extends InternalSubscription {
  */
 function findFormIndexWithScoring(
     formIndex: number,
-    forms: TD.Form[],
+    forms: Form[],
     operation: "unsubscribeevent" | "unobserveproperty"
 ): number {
     const refForm = forms[formIndex];
@@ -258,9 +254,14 @@ function findFormIndexWithScoring(
 
 class InternalEventSubscription extends InternalSubscription {
     private formIndex: number;
-    constructor(thing: ConsumedThing, name: string, client: ProtocolClient, private readonly form: FormElementEvent) {
+    constructor(
+        thing: ConsumedThing,
+        name: string,
+        client: ProtocolClient,
+        private readonly form: FormElementEvent
+    ) {
         super(thing, name, client);
-        const index = this.thing.events?.[name].forms.indexOf(form as TD.Form);
+        const index = this.thing.events?.[name].forms.indexOf(form as Form);
         if (index === undefined || index < 0) {
             throw new Error(`Could not find form ${form.href} in event ${name}`);
         }
@@ -269,7 +270,6 @@ class InternalEventSubscription extends InternalSubscription {
 
     async stop(options?: WoT.InteractionOptions): Promise<void> {
         await this.unsubscribeEvent(options);
-        // eslint-disable-next-line dot-notation
         this.thing["subscribedEvents"].delete(this.name);
     }
 
@@ -314,7 +314,7 @@ class InternalEventSubscription extends InternalSubscription {
     }
 }
 
-export default class ConsumedThing extends TD.Thing implements IConsumedThing {
+export default class ConsumedThing extends Thing implements IConsumedThing {
     /** A map of interactable Thing Properties with read()/write()/subscribe() functions */
     properties: {
         [key: string]: PropertyElement;
@@ -355,7 +355,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
     private subscribedEvents: Map<string, Subscription> = new Map<string, Subscription>();
     private observedProperties: Map<string, Subscription> = new Map<string, Subscription>();
 
-    constructor(servient: Servient, thingModel: TD.ThingModel = {}) {
+    constructor(servient: Servient, thingModel?: ThingModel) {
         super();
 
         this.#servient = servient;
@@ -365,7 +365,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         this.actions = {};
         this.events = {};
 
-        const deepClonedModel = structuredClone(thingModel);
+        const deepClonedModel = Helpers.structuredClone(thingModel ?? {});
         Object.assign(this, deepClonedModel);
         this.extendInteractions();
     }
@@ -379,30 +379,21 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
     }
 
     extendInteractions(): void {
-        for (const propertyName in this.properties) {
-            const newProp = Helpers.extend(
-                this.properties[propertyName],
-                new ConsumedThingProperty(propertyName, this)
-            );
+        for (const [propertyName, property] of Object.entries(this.properties)) {
+            const newProp = Helpers.extend(property, new ConsumedThingProperty());
             this.properties[propertyName] = newProp;
         }
-        for (const actionName in this.actions) {
-            const newAction = Helpers.extend(this.actions[actionName], new ConsumedThingAction(actionName, this));
+        for (const [actionName, action] of Object.entries(this.actions)) {
+            const newAction = Helpers.extend(action, new ConsumedThingAction());
             this.actions[actionName] = newAction;
         }
-        for (const eventName in this.events) {
-            const newEvent = Helpers.extend(this.events[eventName], new ConsumedThingEvent(eventName, this));
+        for (const [eventName, event] of Object.entries(this.events)) {
+            const newEvent = Helpers.extend(event, new ConsumedThingEvent());
             this.events[eventName] = newEvent;
         }
     }
 
-    findForm(
-        forms: Array<TD.Form>,
-        op: string,
-        affordance: Affordance,
-        schemes: string[],
-        idx: number
-    ): TD.Form | undefined {
+    findForm(forms: Array<Form>, op: string, affordance: Affordance, schemes: string[], idx: number): Form | undefined {
         let form;
 
         // find right operation and corresponding scheme in the array form
@@ -435,19 +426,56 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         return form;
     }
 
-    getSecuritySchemes(security: Array<string>): Array<TD.SecurityScheme> {
-        const scs: Array<TD.SecurityScheme> = [];
-        for (const s of security) {
-            const ws = this.securityDefinitions[s + ""]; // String vs. string (fix wot-typescript-definitions?)
-            // also push nosec in case of proxy
-            if (ws != null) {
-                scs.push(ws);
+    getSecuritySchemes(security: Array<string>): Array<SecurityScheme> {
+        const alreadyProcessed = new Map<string, SecurityScheme | null>();
+
+        const visitSchemes = (security: Array<string>) => {
+            const resolveComboScheme = (
+                combo: ComboSecurityScheme,
+                name: string
+            ): AllOfSecurityScheme | OneOfSecurityScheme | undefined => {
+                if (combo.allOf instanceof Array && combo.oneOf === undefined) {
+                    const allOf = visitSchemes(combo.allOf as string[]);
+                    return <AllOfSecurityScheme>{
+                        scheme: "combo",
+                        allOf,
+                    };
+                } else if (combo.oneOf instanceof Array && combo.allOf === undefined) {
+                    const oneOf = visitSchemes(combo.oneOf as string[]);
+                    return <OneOfSecurityScheme>{
+                        scheme: "combo",
+                        oneOf,
+                    };
+                } else {
+                    // invalid combination that should be spotted by the TD schema verificator
+                    throw new Error(`Combo SecurityScheme '${name}' is invalid`);
+                }
+            };
+            const scs: SecurityScheme[] = [];
+            for (const s of security) {
+                if (alreadyProcessed.has(s)) {
+                    scs.push(alreadyProcessed.get(s)!);
+                    continue;
+                }
+                alreadyProcessed.set(s, null);
+
+                let ws: SecurityScheme | undefined = this.securityDefinitions[s];
+                // also push nosec in case of proxy
+                if (ws?.scheme === "combo") {
+                    ws = resolveComboScheme(ws as ComboSecurityScheme, s);
+                }
+                if (ws != null) {
+                    scs.push(ws);
+                    // remember in case we came accross the same again
+                    alreadyProcessed.set(s, ws);
+                }
             }
-        }
-        return scs;
+            return scs;
+        };
+        return visitSchemes(security);
     }
 
-    ensureClientSecurity(client: ProtocolClient, form: TD.Form | undefined): void {
+    ensureClientSecurity(client: ProtocolClient, form: Form | undefined): void {
         if (this.securityDefinitions != null) {
             const logStatement = () =>
                 debug(`ConsumedThing '${this.title}' setting credentials for ${client} based on thing security`);
@@ -470,7 +498,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
 
     // utility for Property, Action, and Event
     getClientFor(
-        forms: Array<TD.Form>,
+        forms: Array<Form>,
         op: string,
         affordance: Affordance,
         options?: WoT.InteractionOptions
@@ -479,7 +507,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
             throw new Error(`ConsumedThing '${this.title}' has no links for this interaction`);
         }
 
-        let form: TD.Form | undefined;
+        let form: Form | undefined;
         let client: ProtocolClient;
 
         if (options?.formIndex !== undefined) {
@@ -511,7 +539,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
             if (cacheIdx !== -1) {
                 // from cache
                 debug(`ConsumedThing '${this.title}' chose cached client for '${schemes[cacheIdx]}'`);
-                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- if cacheIdx is valid, then clients *contains* schemes[cacheIdx]
+                // if cacheIdx is valid, then clients *contains* schemes[cacheIdx]
                 client = this.#clients.get(schemes[cacheIdx])!;
                 form = this.findForm(forms, op, affordance, schemes, cacheIdx);
             } else {
@@ -542,7 +570,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
             throw new Error(`ConsumedThing '${this.title}' does not have property ${propertyName}`);
         }
 
-        let { client, form } = this.getClientFor(tp.forms, "readproperty", Affordance.PropertyAffordance, options);
+        const { client, form } = this.getClientFor(tp.forms, "readproperty", Affordance.PropertyAffordance, options);
         if (form == null) {
             throw new Error(`ConsumedThing '${this.title}' did not get suitable form`);
         }
@@ -552,10 +580,61 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         debug(`ConsumedThing '${this.title}' reading ${form.href}`);
 
         // uriVariables ?
-        form = this.handleUriVariables(tp, form, options);
+        const formWithUriVariables = this.handleUriVariables(tp, form, options);
 
-        const content = await client.readResource(form);
-        return new InteractionOutput(content, form, tp);
+        const content = await client.readResource(formWithUriVariables);
+        try {
+            return this.handleInteractionOutput(content, formWithUriVariables, tp, "nw:property");
+        } catch (e) {
+            const error = e instanceof Error ? e : new Error(JSON.stringify(e));
+            throw new Error(`Error while processing property for ${tp.title}. ${error.message}`);
+        }
+    }
+
+    private handleInteractionOutput(
+        content: Content,
+        form: Form,
+        outputDataSchema: WoT.DataSchema | undefined,
+        interactionType: keyof Required<Exclude<Thing["nw:dataSchemaMapping"], undefined>>
+    ): InteractionOutput {
+        // infer media type from form if not in response metadata
+        content.type ??= form.contentType ?? "application/json";
+        // check if returned media type is the same as expected media type (from TD)
+        this.checkMediaTypeOrThrow(content, form);
+
+        const mapping = this["nw:dataSchemaMapping"]?.[interactionType];
+
+        return new InteractionOutput(content, form, outputDataSchema, mapping);
+    }
+
+    // check if returned media type is the same as expected media type (from TD)
+    private checkMediaTypeOrThrow(content: Content, form: Form) {
+        if (form.response != null) {
+            const parsedMediaTypeContent = ContentType.parse(content.type);
+            const parsedMediaTypeForm = ContentType.parse(form.response.contentType);
+            if (parsedMediaTypeContent.type !== parsedMediaTypeForm.type) {
+                throw new Error(
+                    `Unexpected type '${content.type}' in response. Should be '${form.response.contentType}'`
+                );
+            }
+        }
+    }
+
+    private handleActionInteractionOutput(
+        content: Content,
+        form: Form,
+        outputDataSchema: WoT.DataSchema | undefined,
+        interactionType: keyof Required<Exclude<Thing["nw:dataSchemaMapping"], undefined>>,
+        synchronous?: boolean
+    ): ActionInteractionOutput {
+        // infer media type from form if not in response metadata
+        content.type ??= form.contentType ?? "application/json";
+        // check if returned media type is the same as expected media type (from TD)
+        this.checkMediaTypeOrThrow(content, form);
+
+        const mapping = this["nw:dataSchemaMapping"]?.[interactionType];
+
+        return new ActionInteractionOutput(content, form, outputDataSchema, mapping, synchronous);
     }
 
     async _readProperties(propertyNames: string[]): Promise<WoT.PropertyReadMap> {
@@ -583,14 +662,15 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
 
     readAllProperties(options?: WoT.InteractionOptions): Promise<WoT.PropertyReadMap> {
         const propertyNames: string[] = [];
-        for (const propertyName in this.properties) {
+
+        for (const [propertyName, property] of Object.entries(this.properties)) {
             // collect attributes that are "readable" only
-            const tp = this.properties[propertyName];
-            const { form } = this.getClientFor(tp.forms, "readproperty", Affordance.PropertyAffordance, options);
+            const { form } = this.getClientFor(property.forms, "readproperty", Affordance.PropertyAffordance, options);
             if (form != null) {
                 propertyNames.push(propertyName);
             }
         }
+
         return this._readProperties(propertyNames);
     }
 
@@ -608,7 +688,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         if (tp == null) {
             throw new Error(`ConsumedThing '${this.title}' does not have property ${propertyName}`);
         }
-        let { client, form } = this.getClientFor(tp.forms, "writeproperty", Affordance.PropertyAffordance, options);
+        const { client, form } = this.getClientFor(tp.forms, "writeproperty", Affordance.PropertyAffordance, options);
         if (form == null) {
             throw new Error(`ConsumedThing '${this.title}' did not get suitable form`);
         }
@@ -617,19 +697,17 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         }
         debug(`ConsumedThing '${this.title}' writing ${form.href} with '${value}'`);
 
-        const content = ContentManager.valueToContent(value, tp, form.contentType);
+        const content = ContentManager.valueToContent(value, tp, form.contentType, ContentSerdes.schemeOf(form.href));
 
         // uriVariables ?
-        form = this.handleUriVariables(tp, form, options);
-        await client.writeResource(form, content);
+        const formWithUriVariables = this.handleUriVariables(tp, form, options);
+        await client.writeResource(formWithUriVariables, content);
     }
 
     async writeMultipleProperties(valueMap: WoT.PropertyWriteMap, options?: WoT.InteractionOptions): Promise<void> {
         // collect all single promises into array
         const promises: Promise<void>[] = [];
-        for (const propertyName in valueMap) {
-            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-            const value = valueMap.get(propertyName)!;
+        for (const [propertyName, value] of valueMap.entries()) {
             promises.push(this.writeProperty(propertyName, value));
         }
         // wait for all promises to succeed and create response
@@ -637,7 +715,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
             await Promise.all(promises);
         } catch (err) {
             throw new Error(
-                `ConsumedThing '${this.title}', failed to write multiple propertes: ${valueMap}\n Error: ${err}`
+                `ConsumedThing '${this.title}', failed to write multiple properties: ${valueMap}\n Error: ${err}`
             );
         }
     }
@@ -646,12 +724,12 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         actionName: string,
         parameter?: InteractionInput,
         options?: WoT.InteractionOptions
-    ): Promise<WoT.InteractionOutput> {
+    ): Promise<WoT.ActionInteractionOutput> {
         const ta = this.actions[actionName];
         if (ta == null) {
             throw new Error(`ConsumedThing '${this.title}' does not have action ${actionName}`);
         }
-        let { client, form } = this.getClientFor(ta.forms, "invokeaction", Affordance.ActionAffordance, options);
+        const { client, form } = this.getClientFor(ta.forms, "invokeaction", Affordance.ActionAffordance, options);
         if (form == null) {
             throw new Error(`ConsumedThing '${this.title}' did not get suitable form`);
         }
@@ -667,26 +745,29 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         let input;
 
         if (parameter !== undefined) {
-            input = ContentManager.valueToContent(parameter, ta.input, form.contentType);
+            input = ContentManager.valueToContent(
+                parameter,
+                ta.input,
+                form.contentType,
+                ContentSerdes.schemeOf(form.href)
+            );
         }
 
         // uriVariables ?
-        form = this.handleUriVariables(ta, form, options);
+        const formWithUriVariables = this.handleUriVariables(ta, form, options);
 
-        const content = await client.invokeResource(form, input);
-        // infer media type from form if not in response metadata
-        if (!content.type) content.type = form.contentType ?? "application/json";
-
-        // check if returned media type is the same as expected media type (from TD)
-        if (form.response != null) {
-            if (content.type !== form.response.contentType) {
-                throw new Error(`Unexpected type in response`);
-            }
-        }
+        const content = await client.invokeResource(formWithUriVariables, input);
         try {
-            return new InteractionOutput(content, form, ta.output);
-        } catch {
-            throw new Error(`Received invalid content from Thing`);
+            return this.handleActionInteractionOutput(
+                content,
+                formWithUriVariables,
+                ta.output,
+                "nw:action",
+                ta.synchronous
+            );
+        } catch (e) {
+            const error = e instanceof Error ? e : new Error(JSON.stringify(e));
+            throw new Error(`Error while processing action for ${ta.title}. ${error.message}`);
         }
     }
 
@@ -725,12 +806,11 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
             formWithoutURITemplates,
             // next
             (content) => {
-                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- tsc get confused when nullables are to listeners lambdas
-                if (!content.type) content.type = form!.contentType ?? "application/json";
                 try {
-                    listener(new InteractionOutput(content, form, tp));
+                    listener(this.handleInteractionOutput(content, form, tp, "nw:property"));
                 } catch (e) {
-                    warn(`Error while processing observe event for ${tp.title}`);
+                    const error = e instanceof Error ? e : new Error(JSON.stringify(e));
+                    warn(`Error while processing observe property for ${tp.title}. ${error.message}`);
                     warn(e);
                 }
             },
@@ -782,12 +862,11 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
         await client.subscribeResource(
             formWithoutURITemplates,
             (content) => {
-                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- tsc get confused when nullables are to listeners lambdas
-                if (!content.type) content.type = form!.contentType ?? "application/json";
                 try {
-                    listener(new InteractionOutput(content, form, te.data));
+                    listener(this.handleInteractionOutput(content, form, te.data, "nw:event"));
                 } catch (e) {
-                    warn(`Error while processing event for ${te.title}`);
+                    const error = e instanceof Error ? e : new Error(JSON.stringify(e));
+                    warn(`Error while processing event for ${te.title}. ${error.message}`);
                     warn(e);
                 }
             },
@@ -809,7 +888,7 @@ export default class ConsumedThing extends TD.Thing implements IConsumedThing {
     // creates new form (if needed) for URI Variables
     // http://192.168.178.24:8080/counter/actions/increment{?step} with options {uriVariables: {'step' : 3}} --> http://192.168.178.24:8080/counter/actions/increment?step=3
     // see RFC6570 (https://tools.ietf.org/html/rfc6570) for URI Template syntax
-    handleUriVariables(ti: ThingInteraction, form: TD.Form, options?: WoT.InteractionOptions): TD.Form {
+    handleUriVariables(ti: ThingInteraction, form: Form, options?: WoT.InteractionOptions): Form {
         return handleUriVariables(this, ti, form, options);
     }
 }

@@ -14,7 +14,7 @@
  ********************************************************************************/
 
 import { suite, test } from "@testdeck/mocha";
-import { APIKeySecurityScheme, BasicSecurityScheme, BearerSecurityScheme } from "@node-wot/td-tools";
+import { APIKeySecurityScheme, BasicSecurityScheme, BearerSecurityScheme } from "@node-wot/core";
 import * as chai from "chai";
 import chaiAsPromised from "chai-as-promised";
 import { Request } from "node-fetch";
@@ -34,7 +34,7 @@ import { TuyaCustomBearerSecurityScheme } from "../src/http";
 chai.should();
 chai.use(chaiAsPromised);
 
-@suite("Credetials auth test suite")
+@suite("Credentials auth test suite")
 class CredentialTest {
     @test async "should sign in with basic"(): Promise<void> {
         const scheme: BasicSecurityScheme & { name: string } = {

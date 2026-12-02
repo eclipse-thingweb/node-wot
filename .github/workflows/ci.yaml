@@ -2,10 +2,14 @@ name: Default CI Pipeline
 
 on:
     push:
-        branches: [master]
+        branches: ["**"]
     pull_request:
-        branches: [master]
+        branches: ["**"]
     workflow_dispatch:
+
+# https://docs.github.com/en/actions/learn-github-actions/variables
+env:
+    HUSKY: 0
 
 jobs:
     setup-and-test:
@@ -14,8 +18,8 @@ jobs:
 
         strategy:
             matrix:
-                os: [macos-latest, ubuntu-latest, windows-latest]
-                node-version: [18.x, 20.x]
+                os: [macos-latest, ubuntu-latest, windows-2022]
+                node-version: [22.x, 24.x]
 
         timeout-minutes: 30
 
@@ -47,17 +51,20 @@ jobs:
               run: |
                   sudo echo "127.0.0.1" `hostname` | sudo tee -a /etc/hosts
 
+            # Enables the output of log messages from the Node.js debug module
+            # for workflow runs that are being retried with "debug logging"
+            # enabled.
+            #
+            # See https://github.com/eclipse-thingweb/node-wot/pull/1204 for
+            # more context regarding the rationale of this step.
+            - name: Configure debug logging
+              if: runner.debug == '1'
+              run: echo "DEBUG=node-wot*" >> $GITHUB_ENV
+              shell: bash
+
             - name: Test with coverage report
-              uses: nick-fields/retry@v2
-              with:
-                  timeout_minutes: 10
-                  max_attempts: 2
-                  command: npm run coverage:only
-                  # Rerun with debug logging enabled on error, but always fail the retry
-                  new_command_on_retry: |
-                      DEBUG=node-wot* npm run test:only
-                      exit 1
-                  shell: bash
+              timeout-minutes: 10
+              run: npm run coverage:only
 
             - name: Upload to codecov.io
               uses: codecov/codecov-action@v2
@@ -69,10 +76,10 @@ jobs:
             - name: Checkout
               uses: actions/checkout@v2
 
-            - name: Use Node.js 18
+            - name: Use Node.js 22
               uses: actions/setup-node@v1
               with:
-                  node-version: 18
+                  node-version: 22
 
             - name: Install
               run: npm ci
@@ -85,10 +92,10 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v1
-            - name: install node v18
+            - name: install node v22
               uses: actions/setup-node@v1
               with:
-                  node-version: 18
+                  node-version: 22
             - name: verify packages version consistency accross sub-modules
               run: npm run check:versions
 
@@ -96,7 +103,7 @@ jobs:
         name: Check coding style
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v2
-            - uses: actionsx/prettier@v2
+            - uses: actions/checkout@v4
+            - uses: Nerixyz/actionsx-prettier@v3-adj
               with:
                   args: --check .

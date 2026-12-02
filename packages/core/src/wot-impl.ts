@@ -14,16 +14,61 @@
  ********************************************************************************/
 
 import * as WoT from "wot-typescript-definitions";
-import * as TD from "@node-wot/td-tools";
+import { ThingModel } from "wot-thing-model-types";
+import { parseTD } from "./serdes";
 import Servient from "./servient";
 import ExposedThing from "./exposed-thing";
 import ConsumedThing from "./consumed-thing";
 import Helpers from "./helpers";
 import { createLoggers } from "./logger";
 import ContentManager from "./content-serdes";
-import { ErrorObject } from "ajv";
+import { getLastValidationErrors, isThingDescription } from "./validation";
+import { inspect } from "util";
 
 const { debug } = createLoggers("core", "wot-impl");
+
+export class ThingDiscoveryProcess implements WoT.ThingDiscoveryProcess {
+    constructor(
+        private directory: WoT.ConsumedThing,
+        public filter?: WoT.ThingFilter
+    ) {
+        this.filter = filter;
+        this.done = false;
+    }
+
+    done: boolean;
+    error?: Error | undefined;
+    async stop(): Promise<void> {
+        this.done = true;
+    }
+
+    async *[Symbol.asyncIterator](): AsyncIterator<WoT.ThingDescription> {
+        let rawThingDescriptions: WoT.ThingDescription[];
+        try {
+            const thingsPropertyOutput = await this.directory.readProperty("things");
+            rawThingDescriptions = (await thingsPropertyOutput.value()) as WoT.ThingDescription[];
+        } catch (error) {
+            this.error = error instanceof Error ? error : new Error(inspect(error));
+            this.done = true;
+            return;
+        }
+
+        for (const outputValue of rawThingDescriptions) {
+            if (this.done) {
+                return;
+            }
+
+            if (!isThingDescription(outputValue)) {
+                this.error = getLastValidationErrors();
+                continue;
+            }
+
+            yield outputValue;
+        }
+
+        this.done = true;
+    }
+}
 
 export default class WoTImpl {
     private srv: Servient;
@@ -38,7 +83,10 @@ export default class WoTImpl {
 
     /** @inheritDoc */
     async exploreDirectory(url: string, filter?: WoT.ThingFilter): Promise<WoT.ThingDiscoveryProcess> {
-        throw new Error("not implemented");
+        const directoryThingDescription = await this.requestThingDescription(url);
+        const consumedDirectory = await this.consume(directoryThingDescription);
+
+        return new ThingDiscoveryProcess(consumedDirectory, filter);
     }
 
     /** @inheritDoc */
@@ -48,21 +96,25 @@ export default class WoTImpl {
         const content = await client.requestThingDescription(url);
         const value = ContentManager.contentToValue({ type: content.type, body: await content.toBuffer() }, {});
 
-        const isValidThingDescription = Helpers.tsSchemaValidator(value);
-
-        if (!isValidThingDescription) {
-            const errors = Helpers.tsSchemaValidator.errors?.map((o: ErrorObject) => o.message).join("\n");
-            throw new Error(errors);
+        if (isThingDescription(value)) {
+            return value;
         }
 
-        return value as WoT.ThingDescription;
+        throw new Error("TD validation error: " + getLastValidationErrors().message);
     }
 
     /** @inheritDoc */
-    async consume(td: WoT.ThingDescription): Promise<ConsumedThing> {
+    async consume(td: WoT.ThingDescription): Promise<WoT.ConsumedThing> {
         try {
-            const thing = TD.parseTD(JSON.stringify(td), true);
-            const newThing: ConsumedThing = new ConsumedThing(this.srv, thing);
+            const thing = parseTD(JSON.stringify(td), true);
+            const mapping = { ...(this.srv.dataSchemaMapping ?? {}), ...(thing["nw:dataSchemaMapping"] ?? {}) };
+
+            // If no mapping is configured, the property will be left undefined
+            if (Object.keys(mapping).length > 0) {
+                thing["nw:dataSchemaMapping"] = mapping;
+            }
+
+            const newThing: ConsumedThing = new ConsumedThing(this.srv, thing as ThingModel);
 
             debug(
                 `WoTImpl consuming TD ${
@@ -87,6 +139,13 @@ export default class WoTImpl {
 
                 if (!validated.valid) {
                     throw new Error("Thing Description JSON schema validation failed:\n" + validated.errors);
+                }
+
+                const mapping = { ...(this.srv.dataSchemaMapping ?? {}), ...(init["nw:dataSchemaMapping"] ?? {}) };
+
+                // If none mapping is configured, the property will be left undefined
+                if (Object.keys(mapping).length > 0) {
+                    init["nw:dataSchemaMapping"] = mapping;
                 }
 
                 const newThing = new ExposedThing(this.srv, init);

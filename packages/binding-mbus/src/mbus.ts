@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: EPL-2.0 OR W3C-20150513
  ********************************************************************************/
 
-import { Form } from "@node-wot/td-tools";
+import { Form } from "@node-wot/core";
 export { default as MBusClientFactory } from "./mbus-client-factory";
 export { default as MBusClient } from "./mbus-client";
 export * from "./mbus-client";
@@ -30,7 +30,7 @@ export class MBusForm extends Form {
      */
     public "mbus:offset"?: number;
     /**
-     * Timeout in milliseconds of the modbus request. Default to 1000 milliseconds
+     * Timeout in milliseconds of the mbus request. Default to 1000 milliseconds
      */
     public "mbus:timeout"?: number;
 }

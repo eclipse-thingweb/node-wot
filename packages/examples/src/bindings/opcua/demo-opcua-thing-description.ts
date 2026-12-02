@@ -25,6 +25,7 @@ export const thingDescription: WoT.ThingDescription = {
     security: "nosec_sc",
     title: "servient",
     description: "node-wot CLI Servient",
+    base: endpointUrl,
     properties: {
         pumpSpeed: {
             description: "the pump speed",
@@ -34,9 +35,9 @@ export const thingDescription: WoT.ThingDescription = {
             type: "number",
             forms: [
                 {
-                    href: endpointUrl,
+                    href: "?id=ns=1;s=PumpSpeed",
                     op: ["readproperty", "observeproperty"],
-                    "opcua:nodeId": "ns=1;s=PumpSpeed",
+                    contentType: "application/opcua+uabinary",
                 },
             ],
         },
@@ -44,13 +45,13 @@ export const thingDescription: WoT.ThingDescription = {
             description: "the temperature",
             observable: true,
             readOnly: true,
-            unit: "m/s",
+            unit: "°C",
             type: "number",
             forms: [
                 {
-                    href: endpointUrl,
+                    href: "?id=ns=1;s=Temperature",
                     op: ["readproperty", "observeproperty"],
-                    "opcua:nodeId": "ns=1;s=Temperature",
+                    contentType: "application/opcua+uabinary",
                 },
             ],
         },
