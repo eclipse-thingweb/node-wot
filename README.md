@@ -293,7 +293,7 @@ docker run -it --init -v "$(pwd)"/examples:/srv/examples --rm --net=host node-wo
 ### Using a browser
 
 An example of how to use node-wot as a browser-side library can be found under `examples/browser/index.html`.
-To run it, open [`examples/browser/index.html`](http://plugfest.thingweb.io/webui/) in a modern browser, and consume the test Thing available under `https://plugfest.thingweb.io/http-data-schema-thing` to interact with it.
+To run it, open [`examples/browser/index.html`](https://thingweb.io/webui/) in a modern browser, and consume the test Thing available under `https://plugfest.thingweb.io/http-data-schema-thing` to interact with it.
 
 The JavaScript code that uses node-wot as a library to power this application can be found under: `examples/browser/index.js`
 
