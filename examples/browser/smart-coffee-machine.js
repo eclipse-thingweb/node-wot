@@ -69,5 +69,6 @@ function showProperties(thing) {
 
 var servient = new WoT.Core.Servient();
 servient.addClientFactory(new WoT.Http.HttpClientFactory());
+servient.addClientFactory(new WoT.Http.HttpsClientFactory());
 var helpers = new WoT.Core.Helpers(servient);
 get_td(TD_URL);
