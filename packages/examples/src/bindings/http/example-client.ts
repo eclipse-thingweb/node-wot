@@ -15,17 +15,18 @@
 /* eslint  no-console: "off" */
 
 import { Servient } from "@node-wot/core";
-import { HttpClientFactory } from "@node-wot/binding-http";
+import { HttpClientFactory, HttpsClientFactory } from "@node-wot/binding-http";
 
-// create Servient and add HTTP  binding
+// create Servient and add HTTP and HTTPS bindings
 const servient = new Servient();
 servient.addClientFactory(new HttpClientFactory());
+servient.addClientFactory(new HttpsClientFactory());
 
 servient
     .start()
     .then(async (WoT) => {
         try {
-            const td = await WoT.requestThingDescription("http://plugfest.thingweb.io:8083/testthing");
+            const td = await WoT.requestThingDescription("https://plugfest.thingweb.io/http-data-schema-thing");
             const thing = await WoT.consume(td);
 
             // read property
