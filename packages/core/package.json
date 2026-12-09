@@ -24,7 +24,7 @@
         "@types/debug": "^4.1.7",
         "ajv": "^8.11.0",
         "ajv-formats": "^2.1.1",
-        "cbor": "^8.1.0",
+        "cbor": "^11.0.1",
         "content-type": "^1.0.5",
         "debug": "^4.4.0",
         "is-absolute-url": "3.0.3",
