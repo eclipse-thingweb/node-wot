@@ -35,11 +35,14 @@ import {
     createLoggers,
 } from "@node-wot/core";
 import { InteractionOptions } from "wot-typescript-definitions";
-import { ActionElement, PropertyElement } from "wot-thing-description-types";
+import { ActionElement, PropertyElement, ThingContext } from "wot-thing-description-types";
 import { Readable } from "stream";
 import { mapQoS } from "./util";
 
 const { info, debug, error, warn } = createLoggers("binding-mqtt", "mqtt-broker-server");
+
+const MQTT_CONTEXT_PREFIX = "mqv";
+const MQTT_CONTEXT_URI = "https://www.w3.org/2019/wot/mqtt#";
 
 export default class MqttBrokerServer implements ProtocolServer {
     private static brokerIsInitialized(broker?: mqtt.MqttClient): asserts broker is mqtt.MqttClient {
@@ -184,6 +187,7 @@ export default class MqttBrokerServer implements ProtocolServer {
         form["mqv:qos"] = "2";
         form.op = ["subscribeevent", "unsubscribeevent"];
         event.forms.push(form);
+        this.addMqttContext(thing);
         debug(`MqttBrokerServer at ${this.brokerURI} assigns '${href}' to Event '${eventName}'`);
 
         const eventListener = async (content: Content) => {
@@ -202,6 +206,25 @@ export default class MqttBrokerServer implements ProtocolServer {
             this.broker.publish(topic, buffer, { retain: form["mqv:retain"], qos: mapQoS(form["mqv:qos"]) });
         };
         thing.handleSubscribeEvent(eventName, eventListener, { formIndex: event.forms.length - 1 });
+    }
+
+    /**
+     * Adds the MQTT binding vocabulary prefix (mqv) to the Thing's @context,
+     * so that terms like "mqv:qos" in the generated forms can be resolved.
+     * Does nothing if the prefix is already defined.
+     */
+    private addMqttContext(thing: ExposedThing): void {
+        const context = thing["@context"];
+        if (context === undefined) {
+            return;
+        }
+        const entries: Array<string | Record<string, string>> = Array.isArray(context) ? [...context] : [context];
+        const isDefined = entries.some((entry) => typeof entry === "object" && MQTT_CONTEXT_PREFIX in entry);
+        if (isDefined) {
+            return;
+        }
+        entries.push({ [MQTT_CONTEXT_PREFIX]: MQTT_CONTEXT_URI });
+        thing["@context"] = entries as ThingContext;
     }
 
     private handleMessage(receivedTopic: string, rawPayload: Buffer | string, packet: IPublishPacket): void {
