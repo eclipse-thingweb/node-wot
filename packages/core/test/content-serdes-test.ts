@@ -18,7 +18,7 @@
  * Tests for ContentSerdes functionality
  */
 
-import { suite, test } from "@testdeck/mocha";
+import { skip, suite, test } from "@testdeck/mocha";
 import { expect, should } from "chai";
 import { DataSchema, DataSchemaValue } from "wot-typescript-definitions";
 import cbor from "cbor";
@@ -1065,10 +1065,8 @@ class JsonSerdesTests {
 
 @suite("testing CBOR codec")
 class CborSerdesTests {
+    @skip(process.versions.node.startsWith("26."))
     @test "CBOR to value"() {
-        if (process.versions.node.startsWith("26.")) {
-            return; // skip, see https://github.com/eclipse-thingweb/node-wot/issues/1532
-        }
         checkCborToJs(42);
         checkCborToJs("Hallo");
         checkCborToJs(null);
@@ -1077,10 +1075,8 @@ class CborSerdesTests {
         checkCborToJs({ pi: 3.14 });
     }
 
+    @skip(process.versions.node.startsWith("26."))
     @test async "value to CBOR"() {
-        if (process.versions.node.startsWith("26.")) {
-            return; // skip, see https://github.com/eclipse-thingweb/node-wot/issues/1532
-        }
         await checkJsToCbor(42);
         await checkJsToCbor("Hallo");
         await checkJsToCbor(null);
