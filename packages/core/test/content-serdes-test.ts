@@ -1065,7 +1065,7 @@ class JsonSerdesTests {
 
 @suite("testing CBOR codec")
 class CborSerdesTests {
-    @skip(process.versions.node.startsWith("26."))
+    @skip(process.versions.node.startsWith("26.")) // see https://github.com/eclipse-thingweb/node-wot/issues/1532
     @test "CBOR to value"() {
         checkCborToJs(42);
         checkCborToJs("Hallo");
@@ -1075,7 +1075,7 @@ class CborSerdesTests {
         checkCborToJs({ pi: 3.14 });
     }
 
-    @skip(process.versions.node.startsWith("26."))
+    @skip(process.versions.node.startsWith("26.")) // see https://github.com/eclipse-thingweb/node-wot/issues/1532
     @test async "value to CBOR"() {
         await checkJsToCbor(42);
         await checkJsToCbor("Hallo");
