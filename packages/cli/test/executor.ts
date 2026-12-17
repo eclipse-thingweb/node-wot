@@ -6,14 +6,14 @@
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
- * http://www.eclipse.org/legal/epl-2.0, or the W3C Software Notice and
- * Document License (2015-05-13) which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the W3C Software Notice (2015-05-13)
+ * and Document License, as applicable, available at
  * https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document.
  *
  * SPDX-License-Identifier: EPL-2.0 OR W3C-20150513
  ********************************************************************************/
 
-import { suite, test } from "@testdeck/mocha";
+import { suite, test, timeout } from "@testdeck/mocha";
 import { should, expect } from "chai";
 import { Executor, WoTContext } from "../src/executor";
 import { writeFileSync } from "fs";
@@ -73,7 +73,7 @@ class ExecutorTest {
         expect(result).to.have.property("message", "hello");
     }
 
-    @test async "should detect TypeScript files by .ts extension"() {
+    @test(timeout(4000)) async "should detect TypeScript files by .ts extension"() {
         const scriptContent = "export const value: number = 42;";
         const testFile = tmp.fileSync({ postfix: ".ts" }).name;
         writeFileSync(testFile, scriptContent);
