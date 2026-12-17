@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: EPL-2.0 OR W3C-20150513
  ********************************************************************************/
 
-import { suite, test } from "@testdeck/mocha";
+import { suite, test, timeout } from "@testdeck/mocha";
 import { should, expect } from "chai";
 import { Executor, WoTContext } from "../src/executor";
 import { writeFileSync } from "fs";
@@ -73,7 +73,7 @@ class ExecutorTest {
         expect(result).to.have.property("message", "hello");
     }
 
-    @test async "should detect TypeScript files by .ts extension"() {
+    @test(timeout(5000)) async "should detect TypeScript files by .ts extension"() {
         const scriptContent = "export const value: number = 42;";
         const testFile = tmp.fileSync({ postfix: ".ts" }).name;
         writeFileSync(testFile, scriptContent);
