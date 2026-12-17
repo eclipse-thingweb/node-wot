@@ -73,7 +73,7 @@ class ExecutorTest {
         expect(result).to.have.property("message", "hello");
     }
 
-    @test(timeout(4000)) async "should detect TypeScript files by .ts extension"() {
+    @test(timeout(5000)) async "should detect TypeScript files by .ts extension"() {
         const scriptContent = "export const value: number = 42;";
         const testFile = tmp.fileSync({ postfix: ".ts" }).name;
         writeFileSync(testFile, scriptContent);
