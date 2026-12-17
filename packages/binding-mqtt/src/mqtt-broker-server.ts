@@ -184,7 +184,7 @@ export default class MqttBrokerServer implements ProtocolServer {
 
         const href = this.brokerURI + "/" + topic;
         const form = new MqttForm(href, ContentSerdes.DEFAULT);
-        form["mqv:qos"] = "2";
+        form[MQTT_CONTEXT_PREFIX + ":qos"] = "2";
         form.op = ["subscribeevent", "unsubscribeevent"];
         event.forms.push(form);
         this.addMqttContext(thing);
