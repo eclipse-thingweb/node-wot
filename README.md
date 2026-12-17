@@ -61,9 +61,9 @@ The framework is composed by different packages that users can use as they pleas
 ### Prerequisite: Node.js with build tools
 
 > [!WARNING]
-> We no longer actively support Node.js version 18 and lower.
+> We no longer actively support Node.js version 20 and lower.
 
--   [Node.js](https://nodejs.org/) version 20+
+-   [Node.js](https://nodejs.org/) version 22+
 -   [npm](https://www.npmjs.com/) version 9+
 
 Platforms specific prerequisites:
