@@ -513,6 +513,17 @@ We distinguish between the following set of tests.
 -   `npm run test:browser` runs the browser tests only (requires [Playwright](https://playwright.dev/))
 -   `npm run test:all` runs the combination of the afore mentioned tests
 
+### Using an unreleased version in your own project
+
+Installing straight from GitHub (e.g., `npm install https://github.com/eclipse-thingweb/node-wot.git#pull/<id>/head`) does not work for this purpose.
+The repository root is a private workspaces container and does not publish any `@node-wot/*` package, so your project would keep using the packages from npm.
+Instead, build the packages locally and install the resulting tarballs:
+
+1. Clone the repository and check out the branch, commit or pull request you want to try, e.g., `git fetch origin pull/<id>/head:pr-<id> && git checkout pr-<id>`
+1. Run `npm ci` and `npm run build` in the root node-wot folder
+1. Run `npm pack --workspace @node-wot/core --workspace @node-wot/binding-http` (list the packages you need; this creates one `.tgz` file per package in the root folder)
+1. In your own project, run `npm install <path-to-node-wot>/node-wot-core-<version>.tgz <path-to-node-wot>/node-wot-binding-http-<version>.tgz`
+
 ### Publishing on NPM
 
 Run `npm publish --workspaces` in root node-wot folder.
