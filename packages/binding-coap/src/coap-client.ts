@@ -19,6 +19,7 @@
 
 import * as url from "url";
 import * as net from "net";
+import * as dns from "dns";
 
 import { Subscription } from "rxjs/Subscription";
 
@@ -74,35 +75,31 @@ export default class CoapClient implements ProtocolClient {
         });
     }
 
-    public writeResource(form: CoapForm, content: Content): Promise<void> {
+    public async writeResource(form: CoapForm, content: Content): Promise<void> {
+        const buffer = await content.toBuffer();
+        const req = await this.generateRequest(form, "PUT");
+
+        // TODO set Content-FOrmat
+
+        debug(`CoapClient sending ${req.statusCode} to ${form.href}`);
+
         return new Promise<void>((resolve, reject) => {
-            content
-                .toBuffer()
-                .then((buffer) => {
-                    const req = this.generateRequest(form, "PUT");
-
-                    // TODO set Content-FOrmat
-
-                    debug(`CoapClient sending ${req.statusCode} to ${form.href}`);
-
-                    req.on("response", (res: IncomingMessage) => {
-                        debug(`CoapClient received ${res.code} from ${form.href}`);
-                        debug(`CoapClient received headers: ${JSON.stringify(res.headers)}`);
-                        resolve();
-                    });
-                    req.on("error", (err: Error) => reject(err));
-                    req.setOption("Content-Format", content.type);
-                    req.write(buffer);
-                    req.end();
-                })
-                .catch(reject);
+            req.on("response", (res: IncomingMessage) => {
+                debug(`CoapClient received ${res.code} from ${form.href}`);
+                debug(`CoapClient received headers: ${JSON.stringify(res.headers)}`);
+                resolve();
+            });
+            req.on("error", (err: Error) => reject(err));
+            req.setOption("Content-Format", content.type);
+            req.write(buffer);
+            req.end();
         });
     }
 
-    public invokeResource(form: CoapForm, content?: Content): Promise<Content> {
-        return new Promise<Content>((resolve, reject) => {
-            const req = this.generateRequest(form, "POST");
+    public async invokeResource(form: CoapForm, content?: Content): Promise<Content> {
+        const req = await this.generateRequest(form, "POST");
 
+        return new Promise<Content>((resolve, reject) => {
             debug(`CoapClient sending ${req.statusCode} to ${form.href}`);
 
             req.on("response", (res: IncomingMessage) => {
@@ -124,10 +121,10 @@ export default class CoapClient implements ProtocolClient {
         });
     }
 
-    public unlinkResource(form: CoapForm): Promise<void> {
-        return new Promise<void>((resolve, reject) => {
-            const req = this.generateRequest(form, "GET", false);
+    public async unlinkResource(form: CoapForm): Promise<void> {
+        const req = await this.generateRequest(form, "GET", false);
 
+        return new Promise<void>((resolve, reject) => {
             debug(`CoapClient sending ${req.statusCode} to ${form.href}`);
 
             req.on("response", (res: IncomingMessage) => {
@@ -140,15 +137,15 @@ export default class CoapClient implements ProtocolClient {
         });
     }
 
-    public subscribeResource(
+    public async subscribeResource(
         form: CoapForm,
         next: (value: Content) => void,
         error?: (error: Error) => void,
         complete?: () => void
     ): Promise<Subscription> {
-        return new Promise<Subscription>((resolve, reject) => {
-            const req = this.generateRequest(form, "GET", true);
+        const req = await this.generateRequest(form, "GET", true);
 
+        return new Promise<Subscription>((resolve, reject) => {
             debug(`CoapClient sending ${req.statusCode} to ${form.href}`);
 
             req.on("response", (res: ObserveReadStream) => {
@@ -183,8 +180,8 @@ export default class CoapClient implements ProtocolClient {
     /**
      * @inheritdoc
      */
-    requestThingDescription(uri: string): Promise<Content> {
-        const options: CoapRequestParams = this.uriToOptions(uri);
+    async requestThingDescription(uri: string): Promise<Content> {
+        const options: CoapRequestParams = await this.uriToOptions(uri);
         const req = this.agent.request(options);
 
         req.setOption("Accept", "application/td+json");
@@ -208,10 +205,44 @@ export default class CoapClient implements ProtocolClient {
 
     public setSecurity = (metadata: Array<SecurityScheme>): boolean => true;
 
-    private uriToOptions(uri: string): CoapRequestParams {
+    /**
+     * Determines the UDP socket type needed to reach the given host.
+     *
+     * Node's `dgram` module needs the socket type (`udp4` or `udp6`) when the
+     * socket is created, but only resolves hostnames later, when sending.
+     * A hostname that only resolves to IPv6 addresses (e.g., an mDNS `.local`
+     * name without an `A` record) is therefore unreachable with a `udp4`
+     * socket. For hostnames, the address family is determined by resolving
+     * the name first.
+     *
+     * See https://github.com/eclipse-thingweb/node-wot/issues/1454
+     *
+     * @param hostname The hostname or IP literal of the request URI.
+     * @returns The socket type to use for the request.
+     */
+    private async determineSocketType(hostname: string): Promise<"udp4" | "udp6"> {
+        const ipVersion = net.isIP(hostname);
+        if (ipVersion === 6) {
+            return "udp6";
+        }
+        if (ipVersion === 4 || hostname === "") {
+            return "udp4";
+        }
+
+        try {
+            const { family } = await dns.promises.lookup(hostname);
+            return family === 6 ? "udp6" : "udp4";
+        } catch (err) {
+            // Keep the previous behavior and let the request itself report the error
+            warn(`CoapClient could not resolve hostname "${hostname}", falling back to udp4: ${err}`);
+            return "udp4";
+        }
+    }
+
+    private async uriToOptions(uri: string): Promise<CoapRequestParams> {
         const requestUri = url.parse(uri);
         const agentOptions = this.agentOptions;
-        agentOptions.type = net.isIPv6(requestUri.hostname ?? "") ? "udp6" : "udp4";
+        agentOptions.type = await this.determineSocketType(requestUri.hostname ?? "");
         this.agent = new Agent(agentOptions);
 
         const options: CoapRequestParams = {
@@ -243,7 +274,7 @@ export default class CoapClient implements ProtocolClient {
         }
     }
 
-    private getRequestParamsFromForm(form: CoapForm, defaultMethod: CoapMethodName, observe = false) {
+    private async getRequestParamsFromForm(form: CoapForm, defaultMethod: CoapMethodName, observe = false) {
         // TODO: Add qblock parameters and hop limit, once implemented in node-coap
 
         const method = form["cov:method"] ?? defaultMethod;
@@ -258,7 +289,7 @@ export default class CoapClient implements ProtocolClient {
         }
 
         return {
-            ...this.uriToOptions(form.href),
+            ...(await this.uriToOptions(form.href)),
             method,
             observe,
             contentFormat,
@@ -274,8 +305,12 @@ export default class CoapClient implements ProtocolClient {
         }
     }
 
-    private generateRequest(form: CoapForm, defaultMethod: CoapMethodName, observable = false): OutgoingMessage {
-        const requestParams = this.getRequestParamsFromForm(form, defaultMethod, observable);
+    private async generateRequest(
+        form: CoapForm,
+        defaultMethod: CoapMethodName,
+        observable = false
+    ): Promise<OutgoingMessage> {
+        const requestParams = await this.getRequestParamsFromForm(form, defaultMethod, observable);
 
         const req = this.agent.request(requestParams);
         this.applyFormDataToRequest(form, req);
